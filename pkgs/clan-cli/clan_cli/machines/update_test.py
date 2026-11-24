@@ -8,6 +8,7 @@ from clan_lib.errors import ClanError
 from clan_lib.flake import Flake
 from clan_lib.machines.update import (
     _build_darwin_rebuild_cmd,
+    _flake_ref,
     _flake_store_path,
     upload_sources,
 )
@@ -225,7 +226,7 @@ def test_darwin_rebuild_cmd_no_literal_quotes() -> None:
     """
     cmd = _build_darwin_rebuild_cmd(
         machine_name="emily",
-        flake_store_path="/nix/store/abc123-source",
+        flake_ref="/nix/store/abc123-source",
         nix_options=["--show-trace"],
     )
 
@@ -240,7 +241,7 @@ def test_darwin_rebuild_cmd_structure() -> None:
     """The returned command has the expected shape."""
     cmd = _build_darwin_rebuild_cmd(
         machine_name="my-mac",
-        flake_store_path="/nix/store/xyz-source",
+        flake_ref="/nix/store/xyz-source",
         nix_options=["-L", "--option", "keep-going", "true"],
     )
 
@@ -647,3 +648,80 @@ def test_flake_store_path_prefetches_when_not_yet_prefetched() -> None:
         result = _flake_store_path(flake, {"locks": {"nodes": {}}})
 
     assert result == _FAKE_FLAKE_PATH
+
+
+def test_flake_ref_keeps_git_revision() -> None:
+    """The store path flake must keep the revision of the locked Git flake.
+
+    Otherwise ``self.rev`` is unset when evaluating the uploaded flake and
+    machines can't set ``system.configurationRevision`` from it.
+    """
+    locked = {
+        "type": "git",
+        "url": "file:///some/flake",
+        "rev": "0123456789abcdef0123456789abcdef01234567",
+        "revCount": 42,
+        "lastModified": 1700000000,
+        "narHash": "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    }
+
+    result = _flake_ref(_FAKE_FLAKE_PATH, {"locked": locked})
+
+    assert result == (
+        f"path:{_FAKE_FLAKE_PATH}"
+        "?rev=0123456789abcdef0123456789abcdef01234567"
+        "&revCount=42&lastModified=1700000000"
+    )
+
+
+def test_flake_ref_dirty_git_flake_has_no_revision() -> None:
+    """Dirty trees must not be passed off as the commit they're based on."""
+    locked = {
+        "type": "git",
+        "url": "file:///some/flake",
+        "dirtyRev": "0123456789abcdef0123456789abcdef01234567-dirty",
+        "dirtyShortRev": "0123456-dirty",
+        "lastModified": 1700000000,
+    }
+
+    result = _flake_ref(_FAKE_FLAKE_PATH, {"locked": locked})
+
+    assert result == f"path:{_FAKE_FLAKE_PATH}?lastModified=1700000000"
+
+
+def test_flake_ref_without_locked_metadata_is_store_path() -> None:
+    assert _flake_ref(_FAKE_FLAKE_PATH, {"path": _FAKE_FLAKE_PATH}) == _FAKE_FLAKE_PATH
+
+
+def test_run_update_builds_flake_ref_with_revision() -> None:
+    machine = _make_machine("nixos")
+    rev = "0123456789abcdef0123456789abcdef01234567"
+
+    with (
+        patch("clan_cli.machines.update.Remote") as mock_remote_cls,
+        patch("clan_lib.machines.update.upload_secret_vars"),
+        patch(
+            "clan_lib.machines.update.nix_metadata",
+            return_value={"path": _FAKE_FLAKE_PATH, "locked": {"rev": rev}},
+        ) as mock_nix_metadata,
+        patch(
+            "clan_lib.machines.update._nixos_build", return_value=_FAKE_CONFIG_PATH
+        ) as mock_nixos_build,
+        patch("clan_lib.machines.update.is_async_cancelled", return_value=False),
+    ):
+        mock_target_host_root = _setup_host_chain(mock_remote_cls)
+        mock_target_host_root.run.return_value = _run_result(0)
+
+        run_update_with_network(
+            machine=machine,
+            build_host=None,
+            upload_inputs=False,
+            host_key_check="none",
+            target_host_override="root@192.0.2.1",
+        )
+
+    mock_nix_metadata.assert_called_once_with("/fake/flake")
+    assert (
+        mock_nixos_build.call_args.kwargs["flake_ref"]
+        == f"path:{_FAKE_FLAKE_PATH}?rev={rev}"
+    )
