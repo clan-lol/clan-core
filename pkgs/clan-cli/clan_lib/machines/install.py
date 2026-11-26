@@ -202,27 +202,15 @@ def run_machine_install(opts: InstallOptions, target_host: Remote) -> None:
         cmd = add_target(cmd, target_host)
         cmd = wrap_nix_shell(cmd, target_host)
 
-        def run_phase(phase: str) -> None:
-
-            # notification = install_steps.get(phase, Step.NIXOS_ANYWHERE)
-            # TODO: rework notify_install_step(notification)
-            run(
-                [*cmd, "--phases", phase],
-                RunOpts(
-                    log=Log.BOTH,
-                    prefix=machine.name,
-                    needs_user_terminal=True,
-                    env=environ,
-                ),
-            )
-
-        if opts.phases:
-            phases = [phase.strip() for phase in opts.phases.split(",")]
-            for phase in phases:
-                run_phase(phase)
-        else:
-            for phase in ["kexec", "disko", "install", "reboot"]:
-                run_phase(phase)
+        run(
+            cmd,
+            RunOpts(
+                log=Log.BOTH,
+                prefix=machine.name,
+                needs_user_terminal=True,
+                env=environ,
+            ),
+        )
 
     if opts.update_hardware_config is not HardwareConfig.NONE:
         hw_file = opts.update_hardware_config.config_path(machine)
