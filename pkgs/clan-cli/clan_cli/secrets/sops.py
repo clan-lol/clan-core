@@ -307,10 +307,11 @@ def sops_run(
                 *cmd,
             ]
 
+        # Age plugins like age-plugin-1p tie their authorization to the terminal
         opts = (
-            dataclasses.replace(run_opts, env=environ)
+            dataclasses.replace(run_opts, env=environ, needs_user_terminal=True)
             if run_opts
-            else RunOpts(env=environ)
+            else RunOpts(env=environ, needs_user_terminal=True)
         )
         if call == Operation.EDIT:
             # Use direct stdout / stderr, as else it breaks editor integration.

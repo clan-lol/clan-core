@@ -454,12 +454,16 @@ class SecretStore(StoreBase):
         """Decrypt an age-encrypted file using identity from environment."""
         key_content, key_files = self.get_identity()
 
+        # Age plugins like age-plugin-1p tie their authorization to the terminal
         try:
             if key_content:
                 result = cmd_run(
                     self._age_cmd(["--decrypt", "-i", "-", str(encrypted_file)]),
                     RunOpts(
-                        input=key_content.encode(), log=Log.NONE, sensitive_input=True
+                        input=key_content.encode(),
+                        log=Log.NONE,
+                        sensitive_input=True,
+                        needs_user_terminal=True,
                     ),
                 )
             else:
@@ -469,7 +473,7 @@ class SecretStore(StoreBase):
                 age_args.append(str(encrypted_file))
                 result = cmd_run(
                     self._age_cmd(age_args),
-                    RunOpts(log=Log.NONE),
+                    RunOpts(log=Log.NONE, needs_user_terminal=True),
                 )
         except ClanCmdError as e:
             msg = f"Failed to decrypt {encrypted_file}: {e.cmd.stderr}"
