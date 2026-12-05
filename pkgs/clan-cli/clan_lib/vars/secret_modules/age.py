@@ -61,6 +61,8 @@ class SecretStore(StoreBase):
         self._age_plugins: list[str] | None = None
         self._secrets_dir: Path | None = None
         self._external: bool | None = None
+        # Decrypting a machine key may prompt the user, so only do it once
+        self._machine_keys: dict[str, bytes] = {}
 
     @property
     def store_name(self) -> str:
@@ -349,6 +351,7 @@ class SecretStore(StoreBase):
             encrypted_key_file,
         )
         self._write_recipients(encrypted_key_file, recipients)
+        self._machine_keys[machine] = private_key
 
         # Commit machine key files
         self._commit_store_files(
@@ -373,12 +376,14 @@ class SecretStore(StoreBase):
 
     def decrypt_machine_key(self, machine: str) -> bytes:
         """Decrypt a machine's private key using the user identity."""
+        if machine in self._machine_keys:
+            return self._machine_keys[machine]
         encrypted_key_file = self.machine_encrypted_key_file(machine)
         if not encrypted_key_file.exists():
             msg = f"No encrypted machine key found for '{machine}'."
             raise ClanError(msg)
         try:
-            return self._run_age_decrypt(encrypted_key_file)
+            private_key = self._run_age_decrypt(encrypted_key_file)
         except ClanError as e:
             msg = (
                 f"Cannot decrypt machine key for '{machine}'. "
@@ -389,6 +394,8 @@ class SecretStore(StoreBase):
                 f"for the current set of recipients."
             )
             raise ClanError(msg) from e
+        self._machine_keys[machine] = private_key
+        return private_key
 
     def rekey_machine_key(self, machine: str) -> Path:
         """Re-encrypt machine private key to current user recipients.
@@ -656,6 +663,7 @@ class SecretStore(StoreBase):
 
         # Delete machine key
         key_dir = self.machine_key_dir(machine)
+        self._machine_keys.pop(machine, None)
         if key_dir.exists():
             key_files = [f for f in key_dir.rglob("*") if f.is_file()]
             deleted_files.extend(key_files)

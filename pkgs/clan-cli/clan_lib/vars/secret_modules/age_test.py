@@ -44,6 +44,7 @@ def store(
     store._age_plugins = []
     store._secrets_dir = tmp_path
     store._external = False
+    store._machine_keys = {}
     for machine in ["gaia", "phi", "sigma"]:
         store.machine_key_dir(machine).mkdir(parents=True)
         store.machine_pubkey_file(machine).write_text(pubkey(machine))
@@ -145,3 +146,28 @@ def test_undecryptable_secret_raises(store: age.SecretStore) -> None:
 
     with pytest.raises(ClanError, match="neither machine key nor user identity"):
         store.get(generator, "value")
+
+
+def test_machine_key_is_decrypted_once(
+    store: age.SecretStore, user_decrypts: list[str]
+) -> None:
+    generators = [
+        GeneratorId(name=name, placement=PerMachine("gaia"))
+        for name in ["hash", "id_ed25519", "env"]
+    ]
+    for generator in generators:
+        add_secret(store, generator, [pubkey("gaia")], sidecar=[pubkey("gaia")])
+
+    for generator in generators:
+        assert store.get(generator, "value") == b"secret"
+    assert user_decrypts == ["age-keys/machines/gaia/key.age"]
+
+
+def test_failed_machine_key_decryption_is_not_cached(store: age.SecretStore) -> None:
+    key_file = store.machine_encrypted_key_file("gaia")
+    write_encrypted(key_file, ["age1other"], "gaia")
+    with pytest.raises(ClanError, match="Cannot decrypt machine key"):
+        store.decrypt_machine_key("gaia")
+
+    write_encrypted(key_file, [USER], "gaia")
+    assert store.decrypt_machine_key("gaia") == b"gaia"
