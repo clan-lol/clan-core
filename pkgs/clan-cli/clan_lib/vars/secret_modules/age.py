@@ -559,60 +559,58 @@ class SecretStore(StoreBase):
             msg = f"Secret file not found: {secret_file}"
             raise ClanError(msg)
 
-        # Try machine-key-based decryption first (deploy=true secrets),
-        # then fall back to direct user identity decryption (deploy=false secrets).
-        machine_key: bytes | None = None
         match generator.placement:
             case PerMachine(machine=machine):
-                with contextlib.suppress(ClanError):
-                    machine_key = self.decrypt_machine_key(machine)
+                candidates = [machine]
             case Shared():
-                # For shared secrets, try each machine's key until one can
-                # decrypt the secret. The secret may not be encrypted to all
-                # machines yet (e.g. before fix() re-encrypts it).
+                # The secret may not be encrypted to all machines yet (e.g.
+                # before fix() re-encrypts it).
                 machines_dir = self.secrets_dir() / "age-keys" / "machines"
-                if machines_dir.exists():
-                    for machine_dir in machines_dir.iterdir():
-                        if machine_dir.is_dir():
-                            try:
-                                candidate_key = self.decrypt_machine_key(
-                                    machine_dir.name
-                                )
-                                value = self._run_age_decrypt_with_key(
-                                    secret_file, candidate_key
-                                )
-                            except ClanError:
-                                continue
-                            else:
-                                if self._secret_cache is not None:
-                                    self._secret_cache[secret_file] = value
-                                return value
+                candidates = (
+                    sorted(d.name for d in machines_dir.iterdir() if d.is_dir())
+                    if machines_dir.exists()
+                    else []
+                )
             case PerExport(_):
                 msg = "PerExport vars are not implemented yet"
                 raise ClanError(msg)
 
-        if machine_key is not None:
-            try:
-                value = self._run_age_decrypt_with_key(secret_file, machine_key)
-            except ClanError:
-                pass
-            else:
-                if self._secret_cache is not None:
-                    self._secret_cache[secret_file] = value
-                return value
+        # Decrypting a machine key may prompt the user, so only try the keys the
+        # sidecar lists, and the rest if the sidecar is missing or stale.
+        recipients = set(self._read_recipients(secret_file))
+        listed = [m for m in candidates if self._may_be_recipient(m, recipients)]
+        unlisted = [m for m in candidates if m not in listed]
 
-        # Fallback: try direct decryption with user identity.
-        # This handles deploy=false secrets encrypted to user/admin recipients.
-        try:
-            value = self._run_age_decrypt(secret_file)
-        except ClanError as e:
-            msg = f"Cannot decrypt secret {generator.name}/{name}: neither machine key nor user identity could decrypt it"
-            raise ClanError(msg) from e
+        value = self._decrypt_with_machine_keys(secret_file, listed)
+        if value is None:
+            try:
+                value = self._run_age_decrypt(secret_file)
+            except ClanError as e:
+                value = self._decrypt_with_machine_keys(secret_file, unlisted)
+                if value is None:
+                    msg = f"Cannot decrypt secret {generator.name}/{name}: neither machine key nor user identity could decrypt it"
+                    raise ClanError(msg) from e
 
         if self._secret_cache is not None:
             self._secret_cache[secret_file] = value
 
         return value
+
+    def _may_be_recipient(self, machine: str, recipients: set[str]) -> bool:
+        """Whether the machine's key is in recipients, or no sidecar was found."""
+        if not recipients:
+            return True
+        pubkey_file = self.machine_pubkey_file(machine)
+        return pubkey_file.exists() and pubkey_file.read_text().strip() in recipients
+
+    def _decrypt_with_machine_keys(
+        self, secret_file: Path, machines: list[str]
+    ) -> bytes | None:
+        for machine in machines:
+            with contextlib.suppress(ClanError):
+                machine_key = self.decrypt_machine_key(machine)
+                return self._run_age_decrypt_with_key(secret_file, machine_key)
+        return None
 
     def exists(self, generator: GeneratorId, name: str) -> bool:
         """Check if a secret exists."""
