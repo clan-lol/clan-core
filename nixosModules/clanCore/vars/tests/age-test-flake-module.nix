@@ -295,5 +295,117 @@
                     check(m, name)
           '';
         };
+
+      # Services-phase secrets with the key on a filesystem mounted late in
+      # stage 2, read by a service ordered only after sysinit.target.
+      clan.nixosTests.nixos-test-age-backend-key-mount = {
+        name = "nixos-test-age-backend-key-mount";
+
+        clan = {
+          directory = ./.;
+          test.useContainers = false;
+
+          machines.machine =
+            { config, lib, ... }:
+            {
+              clan.core.vars.settings.secretStore = "age";
+              clan.core.vars.enableConsistencyCheck = false;
+              clan.core.settings.directory = lib.mkForce ./.;
+              clan.core.vars.age.secretLocation = "/persist/age";
+
+              services.userborn.enable = true;
+              # Test VMs aren't switchable by default.
+              system.switch.enable = true;
+              # Changes age-decrypt-secrets, like a secret update would.
+              specialisation.changed.configuration = {
+                systemd.services.age-decrypt-secrets.environment.TEST_GENERATION = "2";
+              };
+
+              clan.core.vars.generators.perm-generator = {
+                files.perm-secret = {
+                  secret = true;
+                  neededFor = "services";
+                  owner = "nobody";
+                  group = "nogroup";
+                  mode = "0440";
+                };
+                script = ''
+                  echo -n placeholder > "$out"/perm-secret
+                '';
+              };
+
+              # Default dependencies only: After=sysinit.target.
+              systemd.services.secret-consumer = {
+                wantedBy = [ "multi-user.target" ];
+                serviceConfig = {
+                  Type = "oneshot";
+                  RemainAfterExit = true;
+                  User = "nobody";
+                  ExecStart = "/run/current-system/sw/bin/cat ${config.clan.core.vars.generators.perm-generator.files.perm-secret.path}";
+                };
+              };
+
+              environment.etc."test-age-key".source = ./age-fixtures/key.txt;
+
+              # Delay the key's mount and the decryption so that missing
+              # ordering fails reliably.
+              systemd.services.slow-persist = {
+                unitConfig.DefaultDependencies = false;
+                serviceConfig = {
+                  Type = "oneshot";
+                  ExecStart = "/run/current-system/sw/bin/sleep 5";
+                };
+              };
+              systemd.services.age-decrypt-secrets.serviceConfig.ExecStartPre = [
+                "/run/current-system/sw/bin/sleep 3"
+              ];
+            };
+        };
+
+        defaults = {
+          virtualisation.emptyDiskImages = [ 64 ];
+          virtualisation.fileSystems."/persist" = {
+            device = "/dev/vdb";
+            fsType = "ext4";
+            autoFormat = true;
+            options = [
+              "x-systemd.requires=slow-persist.service"
+              "x-systemd.after=slow-persist.service"
+            ];
+          };
+        };
+
+        testScript = ''
+          machine.start()
+          machine.wait_for_unit("persist.mount")
+          machine.succeed("install -D -m 600 /etc/test-age-key /persist/age/key.txt")
+          machine.shutdown()
+
+          def check():
+              machine.wait_for_unit("multi-user.target")
+
+              for unit in ["age-decrypt-secrets", "secret-consumer"]:
+                  result = machine.succeed(f"systemctl show -P Result {unit}.service").strip()
+                  active = machine.succeed(f"systemctl show -P ActiveState {unit}.service").strip()
+                  assert (active, result) == ("active", "success"), f"{unit}: {active}/{result}"
+
+              failed = machine.succeed("systemctl list-units --failed --no-legend --plain").strip()
+              assert failed == "", f"failed units:\n{failed}"
+
+              st = machine.succeed("stat -c '%U:%G %a' /run/secrets/per-machine/machine/perm-generator/perm-secret").strip()
+              assert st == "nobody:nogroup 440", f"services-phase secret stat: {st}"
+
+          with subtest("boot with the key on a late mount"):
+              machine.start()
+              check()
+
+          with subtest("switch restarts the changed decryption unit"):
+              before = machine.succeed("systemctl show -P InvocationID age-decrypt-secrets.service").strip()
+              machine.succeed("/run/current-system/specialisation/changed/bin/switch-to-configuration test")
+              after = machine.succeed("systemctl show -P InvocationID age-decrypt-secrets.service").strip()
+              assert before != after, "age-decrypt-secrets was not restarted on switch"
+              check()
+        '';
+      };
     };
 }

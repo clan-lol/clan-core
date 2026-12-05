@@ -315,6 +315,9 @@ in
     systemd.services =
       lib.mkIf ((config.clan.core.vars.settings.secretStore == "age") && useSystemdActivation)
         {
+          # Unlike sops-nix, no WantsMountsFor= on the key: this runs before
+          # userborn/sysusers, so waiting for a stage-2 mount is an ordering
+          # cycle. The key's filesystem must be neededForBoot.
           age-decrypt-user-secrets = lib.mkIf userSecrets {
             wantedBy = [ "systemd-sysusers.service" ];
             before = [ "systemd-sysusers.service" ];
@@ -330,8 +333,21 @@ in
           };
           age-decrypt-secrets = lib.mkIf normalSecrets {
             wantedBy = [ "sysinit.target" ];
-            after = [ "systemd-sysusers.service" ];
+            # Restarted with the other sysinit units on switch.
+            requiredBy = [ "sysinit-reactivation.target" ];
+            after = [
+              "local-fs.target"
+              "systemd-sysusers.service"
+            ];
+            # Services only order after sysinit.target, so finish before it.
+            before = [
+              "sysinit.target"
+              "sysinit-reactivation.target"
+              "shutdown.target"
+            ];
+            conflicts = [ "shutdown.target" ];
             unitConfig.DefaultDependencies = "no";
+            unitConfig.RequiresMountsFor = [ keyFile ];
 
             serviceConfig = {
               Type = "oneshot";
