@@ -160,5 +160,140 @@
           print("═══════════════════════════════════════════════════")
         '';
       };
+
+      # Users-phase secrets with userborn, before /etc/passwd exists: an etc
+      # overlay on a tmpfs root makes every boot a first boot.
+      clan.nixosTests.nixos-test-age-backend-userborn =
+        let
+          # yescrypt hash of "hunter2", the content of password-hash.age
+          passwordHash = "$y$j9T$gu33Hm1i5FjJy9JqNj2M31$2ROOw08huE9TROA34T7tW39R6zYDhrJht/JpExOBcE2";
+
+          common =
+            externalStore:
+            {
+              config,
+              lib,
+              pkgs,
+              ...
+            }:
+            {
+              clan.core.vars.settings.secretStore = "age";
+              clan.core.vars.settings.age.externalStore = externalStore;
+              clan.core.vars.enableConsistencyCheck = false;
+              clan.core.settings.directory = lib.mkForce ./.;
+
+              services.userborn.enable = true;
+              boot.initrd.systemd.enable = true;
+              system.etc.overlay = {
+                enable = true;
+                mutable = true;
+              };
+
+              clan.core.vars.generators.userborn-generator = {
+                files.password-hash = {
+                  secret = true;
+                  neededFor = "users";
+                  mode = "0440";
+                };
+                script = ''
+                  echo -n placeholder > "$out"/password-hash
+                '';
+              };
+              clan.core.vars.generators.perm-generator = {
+                files.perm-secret = {
+                  secret = true;
+                  neededFor = "services";
+                  owner = "nobody";
+                  group = "nogroup";
+                  mode = "0440";
+                };
+                script = ''
+                  echo -n placeholder > "$out"/perm-secret
+                '';
+              };
+
+              users.users.alice = {
+                isNormalUser = true;
+                hashedPasswordFile = config.clan.core.vars.generators.userborn-generator.files.password-hash.path;
+              };
+
+              # Record whether /etc/passwd existed when the users phase ran.
+              systemd.services.age-decrypt-user-secrets.serviceConfig.ExecStartPre = [
+                (pkgs.writeShellScript "probe-etc-passwd" ''
+                  if [ -e /etc/passwd ]; then
+                    echo etc-passwd-present
+                  else
+                    echo etc-passwd-absent
+                  fi
+                '')
+              ];
+            };
+        in
+        {
+          name = "nixos-test-age-backend-userborn";
+
+          clan = {
+            directory = ./.;
+            test.useContainers = false;
+
+            machines.machine = common false;
+
+            machines.external = {
+              imports = [ (common true) ];
+
+              # Simulate populate_dir uploading the encrypted files next to the key.
+              system.activationScripts.mockAgeExternalUpload = {
+                text = ''
+                  install -D -m 400 \
+                    ${./secrets/clan-vars/per-machine/machine/userborn-generator/password-hash/password-hash.age} \
+                    /etc/secret-vars/vars/per-machine/external/userborn-generator/password-hash/password-hash.age
+                  install -D -m 400 \
+                    ${./secrets/clan-vars/per-machine/machine/perm-generator/perm-secret/perm-secret.age} \
+                    /etc/secret-vars/vars/per-machine/external/perm-generator/perm-secret/perm-secret.age
+                '';
+                deps = [ "testAgeKeySetup" ];
+              };
+            };
+          };
+
+          # tmpfs root: a fresh /etc overlay upper dir on every boot.
+          defaults.virtualisation.diskImage = null;
+
+          testScript = ''
+            def check(m, name):
+                m.wait_for_unit("multi-user.target")
+
+                # Precondition: users did not exist yet when the users phase ran.
+                m.succeed("journalctl -b -u age-decrypt-user-secrets.service --no-pager | grep -q etc-passwd-absent")
+
+                active = m.succeed("systemctl show -P ActiveState age-decrypt-user-secrets.service").strip()
+                assert active == "active", f"{name}: age-decrypt-user-secrets ActiveState={active}"
+                result = m.succeed("systemctl show -P Result age-decrypt-user-secrets.service").strip()
+                assert result == "success", f"{name}: age-decrypt-user-secrets Result={result}"
+
+                failed = m.succeed("systemctl list-units --failed --no-legend --plain").strip()
+                assert failed == "", f"{name}: failed units:\n{failed}"
+
+                user_secret = f"/run/user-secrets/per-machine/{name}/userborn-generator/password-hash"
+                st = m.succeed(f"stat -c '%U:%G %a' {user_secret}").strip()
+                assert st == "root:root 440", f"{name}: users-phase secret stat: {st}"
+
+                shadow = m.succeed("getent shadow alice").strip().split(":")[1]
+                assert shadow == "${passwordHash}", f"{name}: alice hash: {shadow}"
+
+                svc_secret = f"/run/secrets/per-machine/{name}/perm-generator/perm-secret"
+                st = m.succeed(f"stat -c '%U:%G %a' {svc_secret}").strip()
+                assert st == "nobody:nogroup 440", f"{name}: services-phase secret stat: {st}"
+
+            start_all()
+            for m, name in [(machine, "machine"), (external, "external")]:
+                with subtest(f"{name}: first boot"):
+                    check(m, name)
+                with subtest(f"{name}: reboot with fresh root"):
+                    m.shutdown()
+                    m.start()
+                    check(m, name)
+          '';
+        };
     };
 }

@@ -33,6 +33,9 @@ in
         inherit lib;
       };
       legacyPackages.evalTests-age-paths = import ./eval-tests/age-paths.nix { };
+      legacyPackages.evalTests-age-assertions = import ./eval-tests/age-assertions.nix {
+        inherit lib pkgs;
+      };
 
       # Run: nix build .#legacyPackages.x86_64-linux.evalCheck-eval-module-clan-vars
       legacyPackages.evalCheck-eval-module-clan-vars = self.clanLib.test.mkEvalCheck {
@@ -54,6 +57,11 @@ in
         inherit pkgs system inputOverrides;
         name = "eval-age-paths";
         flakeAttr = "${varsFileset}#legacyPackages.${system}.evalTests-age-paths";
+      };
+      legacyPackages.evalCheck-eval-age-assertions = self.clanLib.test.mkEvalCheck {
+        inherit pkgs system inputOverrides;
+        name = "eval-age-assertions";
+        flakeAttr = "${varsFileset}#legacyPackages.${system}.evalTests-age-assertions";
       };
     };
 }

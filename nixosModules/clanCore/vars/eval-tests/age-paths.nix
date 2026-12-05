@@ -29,6 +29,10 @@ let
       rel_dir = "per-machine/machine/perm-generator";
       fileName = "perm-secret";
     }
+    {
+      rel_dir = "per-machine/machine/userborn-generator";
+      fileName = "password-hash";
+    }
   ];
 
   resolved = map (f: {

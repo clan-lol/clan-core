@@ -69,6 +69,14 @@ let
       let
         destFile = "${targetDir}/${f.rel_dir}/${f.fileName}";
         destDir = "${targetDir}/${f.rel_dir}";
+        # No users exist yet in the users phase; files stay root:root.
+        install = ''
+          age --decrypt -i "$key" -o "${destFile}" "${f.src}"
+          chmod ${f.mode} "${destFile}"
+        ''
+        + lib.optionalString (phase != "users") ''
+          chown ${f.owner}:${f.group} "${destFile}"
+        '';
       in
       ''
         mkdir -p "${destDir}"
@@ -77,19 +85,13 @@ let
         if externalStore then
           ''
             if [ -e "${f.src}" ]; then
-              age --decrypt -i "$key" -o "${destFile}" "${f.src}"
-              chmod ${f.mode} "${destFile}"
-              chown ${f.owner}:${f.group} "${destFile}"
+              ${install}
             else
               echo "WARNING: encrypted secret ${f.src} not found, skipping" >&2
             fi
           ''
         else
-          ''
-            age --decrypt -i "$key" -o "${destFile}" "${f.src}"
-            chmod ${f.mode} "${destFile}"
-            chown ${f.owner}:${f.group} "${destFile}"
-          ''
+          install
       )
     ) phaseFiles;
 
@@ -253,8 +255,22 @@ in
           }
         );
   }
-  # ── NixOS: activation scripts ──────────────────────────────────────
+  # ── NixOS: assertions and activation scripts ───────────────────────
   // lib.optionalAttrs isNixOS {
+    assertions = lib.mkIf (config.clan.core.vars.settings.secretStore == "age") (
+      lib.concatLists (
+        lib.mapAttrsToList (
+          genName: gen:
+          lib.mapAttrsToList (fileName: file: {
+            assertion =
+              !(file.secret && file.deploy && file.neededFor == "users")
+              || (file.owner == "root" && file.group == "root");
+            message = ''clan.core.vars.generators.${genName}.files.${fileName}: neededFor = "users" secrets are decrypted before users exist, so they must be root:root, not ${file.owner}:${file.group}.'';
+          }) gen.files
+        ) config.clan.core.vars.generators
+      )
+    );
+
     system.activationScripts =
       lib.mkIf ((config.clan.core.vars.settings.secretStore == "age") && !useSystemdActivation)
         {

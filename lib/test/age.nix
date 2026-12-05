@@ -13,6 +13,10 @@ let
       gen:
       lib.any (file: file.secret && file.deploy && file.neededFor == phase) (lib.attrValues gen.files)
     ) (lib.attrValues config.clan.core.vars.generators);
+
+  # With sysusers/userborn, age.nix decrypts in systemd units, which start
+  # after activation, and defines no setup*Secrets activation scripts.
+  useActivationScripts = !(config.systemd.sysusers.enable || config.services.userborn.enable);
 in
 {
   clan.core.vars.settings.secretStore = lib.mkDefault "age";
@@ -30,10 +34,10 @@ in
   };
 
   # Wire age decryption scripts to run after key setup
-  system.activationScripts.setupSecrets = lib.mkIf (hasSecrets "services") {
+  system.activationScripts.setupSecrets = lib.mkIf (useActivationScripts && hasSecrets "services") {
     deps = [ "testAgeKeySetup" ];
   };
-  system.activationScripts.setupUserSecrets = lib.mkIf (hasSecrets "users") {
+  system.activationScripts.setupUserSecrets = lib.mkIf (useActivationScripts && hasSecrets "users") {
     deps = [ "testAgeKeySetup" ];
   };
 }
