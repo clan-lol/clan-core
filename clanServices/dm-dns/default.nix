@@ -11,7 +11,10 @@
   manifest.categories = [ "Network" ];
   manifest.readme = builtins.readFile ./README.md;
   manifest.exports.out = [ "dataMesher" ];
-  manifest.exports.inputs = [ "endpoints" ];
+  manifest.exports.inputs = [
+    "endpoints"
+    "peer"
+  ];
 
   # Push role — machines that can sign and send the zone file to data-mesher
   roles.push = {
@@ -104,7 +107,12 @@
       }:
       {
 
-        exports = mkExports { };
+        exports = mkExports {
+          # Per-machine A/AAAA records are published under the signed `dns`
+          # namespace with the node's own identity key (data-mesher ADR 0008),
+          # so machines come and go without registering keys per file name.
+          dataMesher.namespaces = [ "dns" ];
+        };
 
         nixosModule =
           {
@@ -156,6 +164,143 @@
               ) allExports
             );
 
+            # ---- Per-machine A/AAAA records ------------------------------
+            #
+            # Mesh services (zerotier, yggdrasil, mycelium, ...) announce their
+            # addresses through `peer.hosts`. Each entry is either a plain
+            # string, or a reference to a var that only exists on disk once the
+            # machine has been deployed.
+            #
+            # The zone is therefore not assembled clan-wide: every machine
+            # resolves *its own* addresses at runtime and publishes them as a
+            # fragment under its own signed-namespace path. Reading other
+            # machines' vars at eval time would break evaluation for the whole
+            # clan until each of those vars has been generated, and a single
+            # aggregated file would make every IP change regenerate and re-push
+            # the entire zone.
+            peerHostsOfThisMachine = lib.concatLists (
+              lib.mapAttrsToList (_scopeKey: exportValue: exportValue.peer.hosts or [ ]) machineExports
+            );
+
+            isIPv4 = s: builtins.match "[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+" s != null;
+            isIPAddress = s: s != "" && (isIPv4 s || lib.hasInfix ":" s);
+
+            # Plain exports are known at eval time and get inlined into the unit.
+            plainAddresses = lib.unique (
+              lib.filter isIPAddress (
+                map (item: lib.trim item.plain) (lib.filter (item: item ? plain) peerHostsOfThisMachine)
+              )
+            );
+
+            # Var references become deployed file paths. The unit reads the files
+            # on the owning machine instead of reading their values here.
+            # Only this machine's own vars are eligible: publishing another
+            # machine's address under this hostname would be a lie.
+            addressVarPaths = lib.unique (
+              lib.concatMap (
+                item:
+                let
+                  generator = config.clan.core.vars.generators.${item.var.generator} or { files = { }; };
+                  file = generator.files.${item.var.file} or null;
+                in
+                lib.optionals (file != null && item.var.machine == machine.name) [ (toString file.path) ]
+              ) (lib.filter (item: item ? var) peerHostsOfThisMachine)
+            );
+
+            # The identity key pair and certificate that sign the fragment.
+            meshVars =
+              let
+                generators = config.clan.core.vars.generators;
+                identity = generators."data-mesher-node-identity" or null;
+                network = generators."data-mesher-network" or null;
+              in
+              if identity == null || network == null then
+                null
+              else
+                {
+                  identityKey = toString identity.files."identity.key".path;
+                  identityPub = toString identity.files."identity.pub".path;
+                  identityCert = toString identity.files."identity.cert".path;
+                  networkPub = toString network.files."network.pub".path;
+                };
+
+            hasMachineRecords = meshVars != null && peerHostsOfThisMachine != [ ];
+
+            # Records expire after 24h; the timer refreshes every 6h.
+            recordTtl = "24h";
+            refreshInterval = "6h";
+
+            dmPublishDns = pkgs.writeShellApplication {
+              name = "dm-publish-dns";
+              runtimeInputs = [
+                config.services.data-mesher.package
+                pkgs.coreutils
+                pkgs.openssl
+              ];
+              text = ''
+                set -euo pipefail
+
+                # Signed-namespace authorization (ADR 0008) derives the signer from
+                # the file path: dns/<public key>, where the key is the unpadded
+                # base64url encoding of the raw 32 byte ed25519 identity key.
+                # identity.pub is PEM, so unwrap the SPKI DER and keep the tail.
+                # -pubin is required: without it openssl looks for a private key.
+                pubkey=$(openssl pkey -pubin -outform DER -in ${meshVars.identityPub} |
+                  tail -c 32 |
+                  base64 |
+                  tr '+/' '-_' |
+                  tr -d '=\n')
+
+                fqdn=${lib.escapeShellArg "${machine.name}.${domain}."}
+                fragment=$(mktemp)
+                trap 'rm -f "$fragment"' EXIT
+
+                emit() {
+                  local ip="$1"
+                  if [[ $ip == *:* ]]; then
+                    echo "local-data: \"$fqdn AAAA $ip\""
+                  elif [[ $ip =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                    echo "local-data: \"$fqdn A $ip\""
+                  fi
+                }
+
+                plain_addresses=( ${lib.concatMapStringsSep " " lib.escapeShellArg plainAddresses} )
+                var_files=( ${lib.concatMapStringsSep " " lib.escapeShellArg addressVarPaths} )
+
+                {
+                  for ip in "''${plain_addresses[@]}"; do
+                    emit "$ip"
+                  done
+
+                  # A missing or unreadable file means that generator has not run
+                  # yet; skip the address rather than fail the whole publish.
+                  for file in "''${var_files[@]}"; do
+                    [[ -r $file ]] || continue
+                    ip=$(tr -d '[:space:]' < "$file")
+                    [[ -n $ip ]] || continue
+                    emit "$ip"
+                  done
+                } | sort -u > "$fragment"
+
+                # Nothing announced yet: stay green so the timer does not spin,
+                # but do not publish an empty fragment.
+                if [[ ! -s $fragment ]]; then
+                  echo "dm-dns: no addresses to publish for $fqdn" >&2
+                  exit 0
+                fi
+
+                data-mesher file update "$fragment" \
+                  --url http://127.0.0.1:7331 \
+                  --network-id ${meshVars.networkPub} \
+                  --key ${meshVars.identityKey} \
+                  --cert ${meshVars.identityCert} \
+                  --name "dns/$pubkey" \
+                  --expires-in ${recordTtl}
+
+                echo "dm-dns: published $fqdn as dns/$pubkey"
+              '';
+            };
+
             internalListenAddresses = config.clan.core.networking.internalListenAddresses;
 
             # Zone file content distributed via data-mesher. The local-zone itself
@@ -176,6 +321,13 @@
           in
           lib.mkMerge [
             {
+              # Warn rather than assert: a machine that announces peer.hosts
+              # without data-mesher used to silently publish nothing, and
+              # failing evaluation here would break such configs outright.
+              warnings = lib.optionals (peerHostsOfThisMachine != [ ] && meshVars == null) [
+                "dm-dns: '${machine.name}' announces `peer.hosts` but has no data-mesher identity vars, so its A/AAAA records cannot be published. Enable the data-mesher service on this machine."
+              ];
+
               # Zone file content to be signed and pushed to data-mesher
               clan.core.vars.generators.dm-dns = {
                 share = true;
@@ -261,6 +413,49 @@
                 };
               };
             }
+
+            # Publish this machine's own A/AAAA records into the shared zone.
+            # The fragment lands in the same directory as the pushed CNAME zone
+            # (`files/home/dns/*`), so unbound's existing `include` and the
+            # `unbound-reload-zones` path unit pick it up unchanged.
+            (lib.mkIf hasMachineRecords {
+              systemd.services.dm-dns-publish = {
+                description = "Publish this machine's A/AAAA records to the clan DNS zone";
+                wantedBy = [ "multi-user.target" ];
+                after = [
+                  "data-mesher.service"
+                  "network-online.target"
+                ];
+                wants = [
+                  "data-mesher.service"
+                  "network-online.target"
+                ];
+                serviceConfig = {
+                  Type = "oneshot";
+                  # Stay "active" after the first publish so the unit state and
+                  # journal stay inspectable.
+                  RemainAfterExit = true;
+                  # The identity key and certificate are secret vars owned by the
+                  # data-mesher user.
+                  User = config.services.data-mesher.user;
+                  Group = config.services.data-mesher.group;
+                  ExecStart = "${dmPublishDns}/bin/dm-publish-dns";
+                  # The node may not have joined the network yet right after boot.
+                  Restart = "on-failure";
+                  RestartSec = "15s";
+                };
+              };
+
+              systemd.timers.dm-dns-publish = {
+                description = "Refresh this machine's clan DNS records before they expire";
+                wantedBy = [ "timers.target" ];
+                timerConfig = {
+                  OnBootSec = "20s";
+                  OnUnitActiveSec = refreshInterval;
+                  RandomizedDelaySec = "5m";
+                };
+              };
+            })
 
             # Restrict internal virtualHosts to VPN addresses only
             (lib.mkIf (internalListenAddresses != [ ]) (

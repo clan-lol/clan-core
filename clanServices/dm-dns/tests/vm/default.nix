@@ -5,6 +5,7 @@
     directory = ./.;
 
     modules.test-endpoint = ./test-endpoint.nix;
+    modules.test-peer = ./test-peer.nix;
 
     inventory = {
       meta.domain = "test";
@@ -51,6 +52,19 @@
           roles.default.machines.server = { };
         };
 
+        # client announces its own mesh addresses; dm-dns publishes them as
+        # A/AAAA records under the signed `dns` namespace.
+        test-peer = {
+          module.name = "test-peer";
+          module.input = "self";
+          roles.default.machines.client = {
+            settings.addresses = [
+              "10.0.0.2"
+              "fd00::2"
+            ];
+          };
+        };
+
         data-mesher = {
           module.name = "data-mesher";
           roles.default.machines.server = { };
@@ -85,9 +99,13 @@
       server.wait_for_unit("unbound.service")
       client.wait_for_unit("unbound.service")
       server.wait_for_unit("data-mesher.service")
+      client.wait_for_unit("data-mesher.service")
 
       # Verify A record from networking.hosts resolves via unbound
       server.wait_until_succeeds("dig +short @127.0.0.1 -p 5353 server.test A | grep 10.0.0.1")
+
+      # client publishes its own addresses under its signed-namespace path.
+      client.wait_for_unit("dm-dns-publish.service")
 
       # Sign and push the zone file to data-mesher
       server.succeed("data-mesher file update --network-id ${networkID} ${zoneConfPath} --url http://localhost:7331 --key ${signingKeyPath} --name dns/cnames")
@@ -95,6 +113,18 @@
       # The path watcher (unbound-reload-zones.path) should trigger an unbound reload.
       # Wait until the CNAME record resolves.
       server.wait_until_succeeds("dig +short @127.0.0.1 -p 5353 myapp.test CNAME | grep server.test", timeout=30)
+
+      # The CNAME target must actually resolve to an address, otherwise the
+      # endpoint is unreachable. This is the machine A/AAAA record that only
+      # client itself can publish, gossiped to server.
+      server.wait_until_succeeds(
+        "dig +short @127.0.0.1 -p 5353 client.test A | grep 10.0.0.2",
+        timeout=60,
+      )
+      server.wait_until_succeeds(
+        "dig +short @127.0.0.1 -p 5353 client.test AAAA | grep fd00::2",
+        timeout=60,
+      )
 
       # Clan names resolve through systemd-resolved, which delegates the clan
       # domain to unbound.
