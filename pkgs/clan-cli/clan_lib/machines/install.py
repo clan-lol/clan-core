@@ -163,7 +163,9 @@ def run_machine_install(opts: InstallOptions, target_host: Remote) -> None:
             cmd.append("--no-reboot")
 
         if opts.phases:
-            cmd += ["--phases", str(opts.phases)]
+            # nixos-anywhere rejects phase names with spaces ("disko, install").
+            phases = ",".join(phase.strip() for phase in opts.phases.split(","))
+            cmd += ["--phases", phases]
 
         if opts.update_hardware_config is not HardwareConfig.NONE:
             cmd.extend(

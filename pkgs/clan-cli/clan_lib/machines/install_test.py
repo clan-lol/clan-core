@@ -34,6 +34,7 @@ def nixos_anywhere_phases(cmd: list[Any]) -> set[str]:
     [
         pytest.param(None, False, ALL_PHASES, id="default"),
         pytest.param("disko,install", False, {"disko", "install"}, id="explicit"),
+        pytest.param("disko, install", False, {"disko", "install"}, id="spaces"),
         pytest.param(None, True, ALL_PHASES - {"reboot"}, id="no-reboot"),
     ],
 )
