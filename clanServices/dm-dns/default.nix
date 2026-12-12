@@ -158,10 +158,9 @@
 
             internalListenAddresses = config.clan.core.networking.internalListenAddresses;
 
-            # Zone file content distributed via data-mesher
-            zoneContent = lib.concatStringsSep "\n" (
-              [ ''local-zone: "${domain}." transparent'' ] ++ cnameEntries
-            );
+            # Zone file content distributed via data-mesher. The local-zone itself
+            # is declared in unbound's own config, so it exists before any push.
+            zoneContent = lib.concatStringsSep "\n" cnameEntries;
 
             # Generate local-data entries from networking.hosts
             localDataFromHosts = lib.flatten (
@@ -197,9 +196,13 @@
               # Add unbound to data-mesher group so it can read distributed zone files
               users.users.unbound.extraGroups = [ config.services.data-mesher.group ];
 
-              # Route clan domain queries to unbound via systemd-resolved
-              services.resolved.settings.Resolve.DNS = [ "127.0.0.1:5353#${domain}" ];
-              services.resolved.settings.Resolve.Domains = [ "~${domain}" ];
+              # Route only the clan domain to unbound. A dns-delegate is not a
+              # default route; DNS= in resolved.conf would be, and would send
+              # every query to unbound, which forwards "." back to resolved.
+              services.resolved.dnsDelegates.${domain}.Delegate = {
+                DNS = "127.0.0.1:5353";
+                Domains = "~${domain}";
+              };
 
               services.unbound = {
                 enable = true;
@@ -212,12 +215,19 @@
                     do-not-query-localhost = "no";
                     domain-insecure = [ "${domain}." ];
 
+                    # Answer the whole clan domain locally: names without
+                    # local-data are NXDOMAIN instead of being forwarded to
+                    # resolved, which routes them straight back here.
+                    local-zone = [ ''"${domain}." static'' ];
+
                     # A/AAAA records from networking.hosts
                     local-data = localDataFromHosts;
 
                     # Zone data (CNAME entries etc.) distributed via data-mesher
                     include = ''"${dmFilesDir}/*"'';
                   };
+                  # Only names outside the clan domain (e.g. CNAME targets) are
+                  # forwarded; resolved sends those to the uplink, not back here.
                   forward-zone = [
                     {
                       name = ".";
