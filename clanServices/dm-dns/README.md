@@ -50,45 +50,49 @@ mechanism, and both land in `/var/lib/data-mesher/files/home/dns/`:
    `dm-dns-signing-key` and pushed by a machine in the `push` role. It maps
    every `endpoints.hosts` entry to its machine hostname:
 
-   ```
-   local-zone: "<clan domain>." transparent
-   local-data: "myservice.<clan domain>. CNAME <machine>.<clan domain>."
-   ```
+    ```text
+    local-data: "myservice.<clan domain>. CNAME <machine>.<clan domain>."
+    ```
 
-   Endpoint names are plain strings in exports, so they can be assembled
-   clan-wide at Nix eval time without reading any generated vars.
+    Endpoint names are plain strings in exports, so they can be assembled
+    clan-wide at Nix eval time without reading any generated vars.
 
 2. **Per-machine A/AAAA fragments (`dns/<public key>`)** — each machine
    publishes *its own* records under the signed `dns` namespace
    ([data-mesher ADR 0008](https://git.clan.lol/clan/data-mesher/src/branch/master/decisions/0008-signed-namespaces.md)),
    signed with the node identity key that data-mesher already issues:
 
-   ```
-   local-data: "<machine>.<clan domain>. A <ipv4>"
-   local-data: "<machine>.<clan domain>. AAAA <ipv6>"
-   ```
+    ```text
+    local-data: "<machine>.<clan domain>. A <ipv4>"
+    local-data: "<machine>.<clan domain>. AAAA <ipv6>"
+    ```
 
-   The `dm-dns-publish` service does this on boot and a timer refreshes the
-   records every 6 hours with a 24 hour TTL, so a machine that goes offline
-   stops resolving instead of leaving a stale address behind.
+    The `dm-dns-publish` service does this on boot and a timer refreshes the
+    records every 6 hours with a 24 hour TTL, so a machine that goes offline
+    stops resolving instead of leaving a stale address behind.
 
-   Machine addresses come from `peer.hosts`, which frequently references
-   **generated vars** that only exist on disk once a machine has been deployed.
-   Assembling those clan-wide at eval time would break evaluation for the whole
-   clan until every referenced var exists, and a single aggregated file would
-   make one IP change regenerate and re-push the entire zone. Publishing
-   per-machine fragments avoids both, and needs no per-file key registration:
-   authorization is derived from the file path, so machines join and leave with
-   zero configuration change.
+    Machine addresses come from `peer.hosts` of the mesh services on that
+    machine (not from the `internet` service, which announces how to reach it
+    from outside). Var references are read through the public value store, so a
+    var that is not generated yet is skipped instead of breaking evaluation.
+    Publishing per-machine fragments means one IP change never regenerates or
+    re-pushes a clan-wide file, and needs no per-file key registration:
+    authorization is derived from the file path, so machines join and leave with
+    zero configuration change.
 
-Because unbound creates a transparent zone from bare `local-data` lines, the
-fragments merge into the same `<clan domain>` zone as the CNAME file: no extra
-unbound configuration is required, and the existing `unbound-reload-zones` path
-unit reloads on arrival.
+unbound never loads data-mesher's files directly. Any machine in the network
+can publish under `dns/`, so `dm-dns-zone` rebuilds the zone from them in
+`/var/lib/dm-dns/` whenever they change and then reloads unbound:
 
-Each node runs unbound on port 5353, with systemd-resolved routing the clan
-domain to it. Non-clan queries fall through to the system's configured
-nameservers.
+- from `dns/cnames`, only CNAME records inside the clan domain
+- from `dns/<public key>`, only A/AAAA records with valid addresses for the
+  machine whose identity key that is (looked up in the public
+  `data-mesher-node-identity` vars)
+- everything else is dropped and logged
+
+Each node runs unbound on port 5353, which answers the clan domain itself
+(unknown names are NXDOMAIN). A systemd-resolved DNS delegate routes only the
+clan domain to it; all other lookups use the regular uplink DNS servers.
 
 ## Signing and Pushing Zone Files
 
