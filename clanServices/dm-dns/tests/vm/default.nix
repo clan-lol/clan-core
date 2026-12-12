@@ -23,7 +23,7 @@
               { pkgs, lib, ... }:
               {
                 environment.systemPackages = [ pkgs.dnsutils ];
-
+                services.resolved.enable = true;
                 services.data-mesher.settings = {
                   log_level = lib.mkForce "debug";
                   # reduce this interval to speed up the test
@@ -95,5 +95,26 @@
       # The path watcher (unbound-reload-zones.path) should trigger an unbound reload.
       # Wait until the CNAME record resolves.
       server.wait_until_succeeds("dig +short @127.0.0.1 -p 5353 myapp.test CNAME | grep server.test", timeout=30)
+
+      # Clan names resolve through systemd-resolved, which delegates the clan
+      # domain to unbound.
+      server.succeed("dig +short @127.0.0.53 server.test A | grep 10.0.0.1")
+      client.wait_until_succeeds("dig +short @127.0.0.53 server.test A | grep 10.0.0.1")
+
+      # Unknown clan names are NXDOMAIN at once, not a forwarding loop between
+      # unbound and resolved.
+      server.succeed("dig +time=2 +tries=1 @127.0.0.1 -p 5353 nope.test A | grep 'status: NXDOMAIN'")
+      server.succeed("dig +time=2 +tries=1 @127.0.0.53 nope.test A | grep 'status: NXDOMAIN'")
+
+      # Names outside the clan domain never reach unbound.
+      def unbound_queries():
+          return server.succeed(
+              "unbound-control -s /run/unbound/unbound.ctl stats_noreset | grep '^total.num.queries=' | cut -d= -f2"
+          ).strip()
+
+      before = unbound_queries()
+      server.execute("dig +time=2 +tries=1 @127.0.0.53 example.com A")
+      after = unbound_queries()
+      assert before == after, f"example.com reached unbound ({before} -> {after} queries)"
     '';
 }

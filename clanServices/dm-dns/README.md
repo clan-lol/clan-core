@@ -40,8 +40,9 @@ inventory.instances = {
 - Generates unbound zone entries (CNAME records) mapping endpoint hostnames to
   machine hostnames
 - Distributes zone files via data-mesher's signed file mechanism
-- Each node runs unbound on port 5353, with systemd-resolved routing the clan
-  domain to it
+- Each node runs unbound on port 5353, which answers the clan domain itself
+  (unknown names are NXDOMAIN). A systemd-resolved DNS delegate routes only the
+  clan domain to it; all other lookups use the regular uplink DNS servers
 - A systemd path unit watches for zone file changes and reloads unbound
   automatically
 
