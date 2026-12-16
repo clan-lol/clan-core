@@ -1,11 +1,6 @@
 { config, pkgs, ... }:
 
 {
-
-  boot.initrd.systemd = {
-    enable = true;
-  };
-
   # generates host keys for the initrd ssh daemon
   clan.core.vars.generators.initrd-ssh = {
     files."id_ed25519".neededFor = "activation"; # (3)
