@@ -16,7 +16,7 @@ jobs:
           fetch-depth: 0
 
       - name: Update flake inputs
-        uses: Mic92/update-flake-inputs-gitea@pull/119/merge
+        uses: Mic92/update-flake-inputs-gitea@main
         with:
           auto-merge: true
           git-author-name: "clan-bot"
