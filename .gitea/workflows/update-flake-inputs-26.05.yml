@@ -8,7 +8,7 @@ on:
   repository_dispatch:
 
 jobs:
-  update-flake-inputs:
+  update-flake-inputs-26-05:
     runs-on: nix
     steps:
       - uses: actions/checkout@v4
