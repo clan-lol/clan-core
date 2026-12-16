@@ -350,10 +350,18 @@
                   "dm-dns-zone.service"
                 ];
                 restartTriggers = [ identitiesFile ];
-                serviceConfig.BindReadOnlyPaths = [ zoneDir ];
+                # "-": the directory is missing until dm-dns-zone first ran.
+                serviceConfig.BindReadOnlyPaths = [ "-${zoneDir}" ];
               };
 
-              systemd.tmpfiles.settings.dm-dns.${zoneDir}.d.mode = "0755";
+              # dm-dns-zone parses data received from the network, so it runs as
+              # its own unprivileged user. data-mesher's files are 0640 in
+              # data-mesher's group.
+              users.users.dm-dns = {
+                isSystemUser = true;
+                group = "dm-dns";
+              };
+              users.groups.dm-dns = { };
 
               # Rebuild the zone and reload unbound whenever data-mesher's files
               # change (pushes, new fragments, expiry).
@@ -371,6 +379,12 @@
                 after = [ "data-mesher.service" ];
                 serviceConfig = {
                   Type = "oneshot";
+                  User = "dm-dns";
+                  Group = "dm-dns";
+                  SupplementaryGroups = [ config.services.data-mesher.group ];
+                  StateDirectory = "dm-dns";
+                  StateDirectoryMode = "0755";
+                  UMask = "0022";
                   ExecStart = lib.concatStringsSep " " [
                     "${dmDns}/bin/dm-dns sync"
                     "--domain ${domain}"
@@ -378,8 +392,36 @@
                     "--files-dir ${dmFilesDir}"
                     "--out ${zoneDir}/zone.conf"
                   ];
-                  # Fails harmlessly when this runs ahead of unbound's start.
-                  ExecStartPost = "-${unboundControl} reload";
+                  # "+": only the reload needs access to unbound's control socket.
+                  # "-": fails harmlessly when this runs ahead of unbound's start.
+                  ExecStartPost = "+-${unboundControl} reload";
+
+                  CapabilityBoundingSet = "";
+                  NoNewPrivileges = true;
+                  PrivateNetwork = true;
+                  RestrictAddressFamilies = [ "AF_UNIX" ];
+                  PrivateDevices = true;
+                  PrivateTmp = true;
+                  ProtectSystem = "strict";
+                  ProtectHome = true;
+                  ProtectProc = "invisible";
+                  ProcSubset = "pid";
+                  ProtectClock = true;
+                  ProtectHostname = true;
+                  ProtectKernelLogs = true;
+                  ProtectKernelModules = true;
+                  ProtectKernelTunables = true;
+                  ProtectControlGroups = true;
+                  RestrictNamespaces = true;
+                  RestrictRealtime = true;
+                  RestrictSUIDSGID = true;
+                  LockPersonality = true;
+                  MemoryDenyWriteExecute = true;
+                  SystemCallArchitectures = "native";
+                  SystemCallFilter = [
+                    "@system-service"
+                    "~@privileged @resources"
+                  ];
                 };
               };
             }

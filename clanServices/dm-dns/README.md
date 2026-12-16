@@ -76,9 +76,8 @@ mechanism, and both land in `/var/lib/data-mesher/files/home/dns/`:
     from outside). Var references are read through the public value store, so a
     var that is not generated yet is skipped instead of breaking evaluation.
     Publishing per-machine fragments means one IP change never regenerates or
-    re-pushes a clan-wide file, and needs no per-file key registration:
-    authorization is derived from the file path, so machines join and leave with
-    zero configuration change.
+    re-pushes a clan-wide file, and needs no per-file key registration in
+    data-mesher: any node with a network certificate may publish under `dns/`.
 
 unbound never loads data-mesher's files directly. Any machine in the network
 can publish under `dns/`, so `dm-dns-zone` rebuilds the zone from them in
@@ -89,6 +88,12 @@ can publish under `dns/`, so `dm-dns-zone` rebuilds the zone from them in
   machine whose identity key that is (looked up in the public
   `data-mesher-node-identity` vars)
 - everything else is dropped and logged
+
+Receivers learn which identity key belongs to which machine when they are
+built. A machine that joins the clan, or whose `data-mesher-node-identity` vars
+are regenerated (for example when its certificate expires), only resolves on
+machines deployed after that; until then they drop its records as coming from
+an unknown signer.
 
 Each node runs unbound on port 5353, which answers the clan domain itself
 (unknown names are NXDOMAIN). A systemd-resolved DNS delegate routes only the
