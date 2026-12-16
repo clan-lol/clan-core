@@ -55,6 +55,10 @@ It is loaded alongside the new files, and any component names it shares with
 them conflict. To replace part of the generated config, override the
 corresponding file instead.
 
+### Removed `boot.initrd.systemd.enable` to match nixpkgs
+
+NixOS 26.11 removed scripted initrd and the option `boot.initrd.systemd.enable` no longer exists. Remove any usages of the option from your configuration. Additionally, this mean the installer ISO now only supports systemd initrd.
+
 ## Fixes
 
 ### yggdrasil: multicast peer discovery now actually on by default

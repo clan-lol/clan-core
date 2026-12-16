@@ -59,7 +59,7 @@ Earlier versions of this configuration had no `mode` and created a stripe instea
 Next, copy the configuration below into `machines/<mymachine>/initrd.nix` and include it in your `configuration.nix`.
 Don't forget to `git add machines/<mymachine>/initrd.nix` so that Nix sees the file.
 
-```nix [initrd.nix] {41,29} embed=initrd.nix
+```nix [initrd.nix] {36,24} embed=initrd.nix
 ```
 
 1. Replace `<My_SSH_Public_Key>` with your SSH public key.

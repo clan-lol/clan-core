@@ -118,7 +118,7 @@ in
           # Reduce grub bootloader timeout from 10 seconds to 1 second
           boot.loader.timeout = lib.mkForce 1;
 
-          # Systemd initrd: include tar and define extraction service
+          # Include tar and define extraction service
           boot.initrd.systemd.storePaths = [ (lib.getExe pkgs.gnutar) ];
 
           boot.initrd.systemd.services.clan-extra-files = {
