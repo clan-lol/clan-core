@@ -56,6 +56,7 @@ The `settings.host` option in the internet service now only accepts a hostname o
 **Migration:**
 
 - **Before:** `settings.host = "root@example.com:2222";`
+
 - **After:**
 
     ```nix

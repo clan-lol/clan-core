@@ -271,7 +271,9 @@ pass init your-gpg-key
 If these solutions don't resolve your issue:
 
 1. Check the [clan-core issue tracker](https://git.clan.lol/clan/clan-core/issues)
+
 2. Ask in the Clan community channels
+
 3. Provide:
 
     - The generator configuration
