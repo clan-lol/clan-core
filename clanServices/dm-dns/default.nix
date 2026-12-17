@@ -395,6 +395,10 @@
                   # "+": only the reload needs access to unbound's control socket.
                   # "-": fails harmlessly when this runs ahead of unbound's start.
                   ExecStartPost = "+-${unboundControl} reload";
+                  # A failed run (e.g. the reload failing to spawn) leaves unbound
+                  # on the old zone until data-mesher's files change again.
+                  Restart = "on-failure";
+                  RestartSec = "2s";
 
                   CapabilityBoundingSet = "";
                   NoNewPrivileges = true;
