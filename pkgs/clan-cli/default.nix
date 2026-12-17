@@ -53,7 +53,8 @@ let
   darwinExcludedDeps = lib.optionals stdenv.hostPlatform.isDarwin [ "zenity" ];
   generateRuntimeDependenciesMap =
     deps:
-    lib.filterAttrs (_: pkg: !(pkg.meta.unsupported or false)) (
+    # Skip packages that nixpkgs marks unsupported or broken, e.g. age-plugin-tpm with age >= 1.4.
+    lib.filterAttrs (_: pkg: !(pkg.meta.unsupported or false || pkg.meta.broken or false)) (
       lib.genAttrs (lib.subtractLists darwinExcludedDeps deps) (name: args.${name} or pkgs.${name})
     );
   testRuntimeDependenciesMap = generateRuntimeDependenciesMap allDependencies;
