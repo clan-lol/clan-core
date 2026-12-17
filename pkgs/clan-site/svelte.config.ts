@@ -41,7 +41,7 @@ const svelteConfig: Config = {
             .map((r) => `  - ${r}`)
             .join(
               "\n",
-            )}\n\nDoc pages must be listed in the 'docsNav' config in clan-site.config.ts so that the sidebar links to them and the prerenderer can discover them.`,
+            )}\n\nDoc pages must be listed in the docs nav file ('docsNavFile' in clan-site.config.ts) so that the sidebar links to them and the prerenderer can discover them.`,
         );
       },
     },

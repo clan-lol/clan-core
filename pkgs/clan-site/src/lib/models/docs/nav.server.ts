@@ -8,12 +8,13 @@ import type {
   NavSibling,
 } from "#lib/models/docs.ts";
 import type { ServerDocs } from "./docs.server.ts";
+import { readFile } from "node:fs/promises";
 import { visit } from "#lib/util.ts";
 
 export class ServerNav {
   public static async init(docs: ServerDocs): Promise<ServerNav> {
     const nav = new ServerNav(docs);
-    nav.#items = await nav.#toNavItems(docs.config.docsNav);
+    nav.#items = await nav.#toNavItems(docs.navConfig);
     return nav;
   }
 
@@ -149,4 +150,99 @@ export function findFirstNavPathItem(
     }
   }
   return;
+}
+
+const navItemKinds = ["children", "path", "url", "pathPrefix"] as const;
+
+/**
+ * Read and validate the docs navigation tree. The file belongs to the docs
+ * content, so its shape is checked here instead of by the type checker.
+ */
+export async function readNavConfig(filename: string): Promise<NavItemsConfig> {
+  const content = await readFile(filename, { encoding: "utf8" });
+  let value: unknown;
+  try {
+    value = JSON.parse(content);
+  } catch (err) {
+    throw new Error(`${filename}: invalid JSON`, { cause: err });
+  }
+  return parseNavItems(value, filename, "");
+}
+
+function parseNavItems(
+  value: unknown,
+  filename: string,
+  at: string,
+): NavItemsConfig {
+  if (!Array.isArray(value)) {
+    throw navError(filename, at, "expected an array");
+  }
+  return value.map((item, i) => parseNavItem(item, filename, `${at}/${i}`));
+}
+
+function parseNavItem(
+  value: unknown,
+  filename: string,
+  at: string,
+): NavItemConfig {
+  if (typeof value === "string") {
+    return value;
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw navError(filename, at, "expected a page path or an object");
+  }
+  const item = value as Record<string, unknown>;
+  const kinds = navItemKinds.filter((kind) => kind in item);
+  const [kind] = kinds;
+  if (kind === undefined || kinds.length > 1) {
+    throw navError(
+      filename,
+      at,
+      `expected exactly one of ${navItemKinds.join(", ")}`,
+    );
+  }
+  const allowedKeys = new Set<string>(["label", kind]);
+  if (kind === "children") {
+    allowedKeys.add("open");
+  }
+  const unknownKey = Object.keys(item).find((key) => !allowedKeys.has(key));
+  if (unknownKey !== undefined) {
+    throw navError(filename, at, `unknown key "${unknownKey}"`);
+  }
+  const { label } = item;
+  if (typeof label !== "string") {
+    throw navError(filename, at, `"label" must be a string`);
+  }
+
+  if (kind === "children") {
+    const { open } = item;
+    if (open !== undefined && typeof open !== "boolean") {
+      throw navError(filename, at, `"open" must be a boolean`);
+    }
+    return {
+      label,
+      ...(open === undefined ? {} : { open }),
+      children: parseNavItems(item["children"], filename, `${at}/children`),
+    };
+  }
+
+  const target = item[kind];
+  if (typeof target !== "string") {
+    throw navError(filename, at, `"${kind}" must be a string`);
+  }
+  switch (kind) {
+    case "path": {
+      return { label, path: target };
+    }
+    case "url": {
+      return { label, url: target };
+    }
+    case "pathPrefix": {
+      return { label, pathPrefix: target };
+    }
+  }
+}
+
+function navError(filename: string, at: string, message: string): Error {
+  return new Error(`${filename}: ${at || "/"}: ${message}`);
 }
