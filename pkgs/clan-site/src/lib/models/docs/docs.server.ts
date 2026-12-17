@@ -1,5 +1,5 @@
 import type { ArticleInput, DocsPath } from "./docs.ts";
-import type { NavItemsInput } from "./nav.ts";
+import type { NavItemsConfig, NavItemsInput } from "./nav.ts";
 import {
   asyncMapObjectKeyValues,
   asyncMapObjectValues,
@@ -7,7 +7,7 @@ import {
 } from "#lib/util.ts";
 import { mkdir, opendir, readFile, rm, writeFile } from "node:fs/promises";
 import pathutil from "node:path";
-import { ServerNav } from "./nav.server.ts";
+import { readNavConfig, ServerNav } from "./nav.server.ts";
 import * as sveltemd from "@clan.lol/svelte-md";
 
 const componentsSpecifierPrefix = "$lib/components";
@@ -35,7 +35,8 @@ export class ServerDocs {
         `../../../../clan-site.config.ts?t=${Date.now()}`,
       )
     )) as Config;
-    const docs = new ServerDocs(config);
+    const navConfig = await readNavConfig(config.docsNavFile);
+    const docs = new ServerDocs(config, navConfig);
     await docs.#renderAllFiles();
     return docs;
   }
@@ -44,12 +45,14 @@ export class ServerDocs {
   public pathTitleMap: Record<string, string | undefined> = {};
   public nav!: ServerNav;
   public readonly config: Config;
+  public readonly navConfig: NavItemsConfig;
   public get versionedBase(): DocsPath {
     return `${this.config.docsBase}/${this.config.version}`;
   }
 
-  private constructor(config: Config) {
+  private constructor(config: Config, navConfig: NavItemsConfig) {
     this.config = config;
+    this.navConfig = navConfig;
   }
 
   public async renderFile(filename: string): Promise<void> {

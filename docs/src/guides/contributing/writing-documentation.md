@@ -50,34 +50,36 @@ A page is either a single markdown file (`flake-parts.md`) or a folder with an `
 
 ## 3. Register new pages in the navigation
 
-Adding a markdown file is not enough on its own. The sidebar is driven by a hand-maintained tree in `pkgs/clan-site/clan-site.config.ts`, under the `docsNav` export. New pages have to be listed there, otherwise they will render but will not appear in the navigation.
+Adding a markdown file is not enough on its own. The sidebar is driven by a hand-maintained tree in `docs/nav.json`. New pages have to be listed there, otherwise they will render but will not appear in the navigation.
 
 For a single page, add its path (relative to `docs/src/`, without the `.md` suffix) to the matching section:
 
-```ts
+```json
 {
-  label: "Guides",
-  children: [
+  "label": "Guides",
+  "children": [
     "guides/flake-parts",
-    "guides/writing-documentation",
-  ],
-},
+    "guides/writing-documentation"
+  ]
+}
 ```
 
 For a nested group, use the `label` / `children` form:
 
-```ts
+```json
 {
-  label: "Contributing",
-  children: [
+  "label": "Contributing",
+  "children": [
     "guides/contributing/CONTRIBUTING",
     "guides/contributing/writing-documentation",
-    "guides/contributing/styleguide",
-  ],
-},
+    "guides/contributing/styleguide"
+  ]
+}
 ```
 
-The dev server hot-reloads on changes to `clan-site.config.ts`, so you can rearrange the tree and see the result immediately.
+An item can also be `{ "label": ..., "path": ... }` for a page with a custom label, `{ "label": ..., "url": ... }` for an external link, or `{ "label": ..., "pathPrefix": ... }` to list every page under a folder. The site build rejects unknown keys and wrong types, and names the item that is wrong.
+
+The dev server hot-reloads on changes to `docs/nav.json`, so you can rearrange the tree and see the result immediately.
 
 ## 4. Use the framework features
 
@@ -144,6 +146,6 @@ clan-site build -s
 
 **`clan-site` is not found.** You are outside the docs devshell. Re-enter `docs/` so direnv activates it, or run `nix develop .#docs` manually from the repository root.
 
-**A new page does not show up in the sidebar.** It is not listed in `docsNav`. Add it to `pkgs/clan-site/clan-site.config.ts` under the right section.
+**A new page does not show up in the sidebar.** It is not listed in `docs/nav.json`. Add it there under the right section.
 
 **Edits in `docs/src/` do not reload the browser.** Check that the dev server is still running in the terminal where you ran `clan-site`. The watcher only picks up files under `docs/src/` and the generated docs directory, so a change elsewhere will not trigger HMR.
