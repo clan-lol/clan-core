@@ -16,7 +16,7 @@ from clan_lib.errors import ClanError
 from clan_lib.flake.flake import Flake
 from clan_lib.machines.machines import Machine
 from clan_lib.nix import nix_config, nix_eval, nix_test_store
-from clan_lib.nix_models.typing import MachineInput
+from clan_lib.nix_models.typing import MachineOutput
 from clan_lib.nix_selectors import machine_prefix_context
 from clan_lib.vars.generate import run_generators
 from clan_lib.vars.generator import Generator
@@ -90,7 +90,21 @@ class TestFlake(Flake):
 
         res = {}
         for name in self._machine_names:
-            res[name] = MachineResponse(data=MachineInput(deploy={}))
+            res[name] = MachineResponse(
+                data=MachineOutput(
+                    deploy={
+                        "buildHost": None,
+                        "forwardAgent": None,
+                        "targetHost": None,
+                    },
+                    description=None,
+                    icon=None,
+                    installedAt=None,
+                    machineClass="nixos",
+                    name=name,
+                    tags=[],
+                )
+            )
         return res
 
 

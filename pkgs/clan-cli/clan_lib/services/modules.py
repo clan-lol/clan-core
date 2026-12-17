@@ -292,7 +292,7 @@ def list_service_modules(flake: Flake) -> ClanModules:
     res: list[Module] = []
     for input_name, module_set in modules.items():
         for module_name, module_info in module_set.items():
-            module_ref = InstanceModuleInput(
+            module_ref = InstanceModuleOutput(
                 {
                     "name": module_name,
                     "input": None if input_name == clan_input_name else input_name,
@@ -326,7 +326,7 @@ def list_service_modules(flake: Flake) -> ClanModules:
 
 def resolve_service_module_ref(
     flake: Flake,
-    module_ref: InstanceModuleOutput,
+    module_ref: InstanceModuleInput | InstanceModuleOutput,
 ) -> Module:
     """Checks if the module reference is valid
 
