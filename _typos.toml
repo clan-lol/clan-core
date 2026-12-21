@@ -11,6 +11,7 @@ extend-exclude = [
 [default]
 extend-ignore-re = [
 	"age1[a-z0-9]+",  # age public keys (bech32)
+	'\$y\$[./0-9A-Za-z$]+',  # yescrypt password hashes
 ]
 
 [default.extend-words]

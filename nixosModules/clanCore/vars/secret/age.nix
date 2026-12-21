@@ -340,6 +340,13 @@ in
               RemainAfterExit = true;
             };
           };
+          # userborn restarts when its config changes, which only holds the
+          # hashedPasswordFile paths, so also restart it when their content does.
+          userborn =
+            lib.mkIf (userSecrets && options.services ? userborn && config.services.userborn.enable)
+              {
+                restartTriggers = map (f: f.src) (lib.filter (f: f.neededFor == "users") secretFiles);
+              };
           age-decrypt-secrets = lib.mkIf normalSecrets {
             wantedBy = [ "sysinit.target" ];
             # Restarted with the other sysinit units on switch.

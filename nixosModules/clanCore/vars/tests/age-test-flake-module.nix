@@ -167,6 +167,8 @@
         let
           # yescrypt hash of "hunter2", the content of password-hash.age
           passwordHash = "$y$j9T$gu33Hm1i5FjJy9JqNj2M31$2ROOw08huE9TROA34T7tW39R6zYDhrJht/JpExOBcE2";
+          # yescrypt hash of "hunter3", alice's password in rotated-store
+          rotatedHash = "$y$j9T$G7X3rEQwsk3VvHp4n3Gsb0$x2adYZpwxP7XrWT6pnE9ts8oLT3pvIC4WHfgC6S0rXB";
 
           common =
             externalStore:
@@ -260,6 +262,13 @@
                       config.clan.core.vars.generators.userborn-generator-bob.files.password-hash.path;
                   };
                 };
+              # Only alice's encrypted password differs; rotated-store also
+              # holds an unchanged copy of perm-secret.
+              specialisation.rotated.configuration =
+                { lib, ... }:
+                {
+                  clan.core.settings.directory = lib.mkOverride 40 ./rotated-store;
+                };
             };
 
             machines.external = {
@@ -317,6 +326,15 @@
                     m.shutdown()
                     m.start()
                     check(m, name)
+
+            with subtest("machine: switch applies a rotated users-phase secret"):
+                base = machine.succeed("readlink -f /run/current-system").strip()
+                for toplevel, expected in [(f"{base}/specialisation/rotated", "${rotatedHash}"), (base, "${passwordHash}")]:
+                    machine.succeed(f"{toplevel}/bin/switch-to-configuration test")
+                    secret = machine.succeed("cat /run/user-secrets/per-machine/machine/userborn-generator/password-hash").strip()
+                    assert secret == expected, f"{toplevel}: alice secret: {secret}"
+                    shadow = machine.succeed("getent shadow alice").strip().split(":")[1]
+                    assert shadow == expected, f"{toplevel}: alice hash: {shadow}"
 
             with subtest("machine: switch adds a user with a new users-phase secret"):
                 machine.succeed("/run/current-system/specialisation/newuser/bin/switch-to-configuration test")
