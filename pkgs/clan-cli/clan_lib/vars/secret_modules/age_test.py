@@ -92,7 +92,8 @@ def test_machine_secret_uses_machine_key(
     store: age.SecretStore, user_decrypts: list[str]
 ) -> None:
     generator = GeneratorId(name="hash", placement=PerMachine("gaia"))
-    add_secret(store, generator, [pubkey("gaia")], sidecar=[pubkey("gaia")])
+    # _set() writes no sidecar for deployed per-machine secrets
+    add_secret(store, generator, [pubkey("gaia")], sidecar=None)
 
     assert store.get(generator, "value") == b"secret"
     assert user_decrypts == ["age-keys/machines/gaia/key.age"]
@@ -172,7 +173,7 @@ def test_machine_key_is_decrypted_once(
         for name in ["hash", "id_ed25519", "env"]
     ]
     for generator in generators:
-        add_secret(store, generator, [pubkey("gaia")], sidecar=[pubkey("gaia")])
+        add_secret(store, generator, [pubkey("gaia")], sidecar=None)
 
     for generator in generators:
         assert store.get(generator, "value") == b"secret"

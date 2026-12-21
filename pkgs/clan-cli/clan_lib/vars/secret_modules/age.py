@@ -1,4 +1,3 @@
-import contextlib
 import logging
 import os
 import shutil
@@ -557,10 +556,12 @@ class SecretStore(StoreBase):
     ) -> bytes:
         """Decrypt and return a secret.
 
-        For secrets encrypted to machine keys (deploy=true):
-            Two-step decryption: user identity → machine key → secret.
-        For secrets encrypted to user/admin recipients (deploy=false):
-            Direct decryption with user identity.
+        Secrets are encrypted either to machine keys (deploy=true), decrypted
+        via user identity → machine key → secret, or to user/admin recipients
+        (deploy=false), decrypted directly with the user identity. Decrypting a
+        machine key may prompt the user, so the sidecar recipients decide which
+        machine keys are tried first; the others are only a fallback for a
+        missing or stale sidecar.
         """
         secret_file = self.secret_path(generator, name)
 
@@ -591,8 +592,8 @@ class SecretStore(StoreBase):
                 msg = "PerExport vars are not implemented yet"
                 raise ClanError(msg)
 
-        # Decrypting a machine key may prompt the user, so only try the keys the
-        # sidecar lists, and the rest if the sidecar is missing or stale.
+        # Only try the machine keys the sidecar lists, and the rest if the
+        # sidecar is missing or stale.
         recipients = set(self._read_recipients(secret_file))
         listed = [m for m in candidates if self._may_be_recipient(m, recipients)]
         unlisted = [m for m in candidates if m not in listed]
@@ -623,9 +624,11 @@ class SecretStore(StoreBase):
         self, secret_file: Path, machines: list[str]
     ) -> bytes | None:
         for machine in machines:
-            with contextlib.suppress(ClanError):
+            try:
                 machine_key = self.decrypt_machine_key(machine)
                 return self._run_age_decrypt_with_key(secret_file, machine_key)
+            except ClanError:
+                continue
         return None
 
     def exists(self, generator: GeneratorId, name: str) -> bool:
