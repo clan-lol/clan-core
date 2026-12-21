@@ -105,6 +105,17 @@ in
     ];
   };
 
+  test_users_phase_numeric_root_ok = {
+    expr = failedAssertions {
+      pw = mkFile {
+        neededFor = "users";
+        owner = "0";
+        group = "0";
+      };
+    };
+    expected = [ ];
+  };
+
   test_services_phase_non_root_ok = {
     expr = failedAssertions {
       key = mkFile {

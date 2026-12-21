@@ -264,7 +264,16 @@ in
           lib.mapAttrsToList (fileName: file: {
             assertion =
               !(file.secret && file.deploy && file.neededFor == "users")
-              || (file.owner == "root" && file.group == "root");
+              || (
+                lib.elem file.owner [
+                  "root"
+                  "0"
+                ]
+                && lib.elem file.group [
+                  "root"
+                  "0"
+                ]
+              );
             message = ''clan.core.vars.generators.${genName}.files.${fileName}: neededFor = "users" secrets are decrypted before users exist, so they must be root:root, not ${file.owner}:${file.group}.'';
           }) gen.files
         ) config.clan.core.vars.generators

@@ -236,7 +236,31 @@
             directory = ./.;
             test.useContainers = false;
 
-            machines.machine = common false;
+            machines.machine = {
+              imports = [ (common false) ];
+
+              system.switch.enable = true;
+              # Adds a user whose password is a new users-phase secret, so a
+              # switch reruns userborn and changes age-decrypt-user-secrets.
+              specialisation.newuser.configuration =
+                { config, ... }:
+                {
+                  clan.core.vars.generators.userborn-generator-bob = {
+                    files.password-hash = {
+                      secret = true;
+                      neededFor = "users";
+                    };
+                    script = ''
+                      echo -n placeholder > "$out"/password-hash
+                    '';
+                  };
+                  users.users.bob = {
+                    isNormalUser = true;
+                    hashedPasswordFile =
+                      config.clan.core.vars.generators.userborn-generator-bob.files.password-hash.path;
+                  };
+                };
+            };
 
             machines.external = {
               imports = [ (common true) ];
@@ -293,6 +317,11 @@
                     m.shutdown()
                     m.start()
                     check(m, name)
+
+            with subtest("machine: switch adds a user with a new users-phase secret"):
+                machine.succeed("/run/current-system/specialisation/newuser/bin/switch-to-configuration test")
+                shadow = machine.succeed("getent shadow bob").strip().split(":")[1]
+                assert shadow == "${passwordHash}", f"bob hash after switch: {shadow}"
           '';
         };
 

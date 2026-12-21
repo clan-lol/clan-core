@@ -112,6 +112,12 @@ Secrets are decrypted at different points during NixOS activation, controlled by
 
 Secrets on tmpfs never touch disk and are lost on reboot (re-decrypted on next boot).
 
+With `systemd.sysusers.enable` or `services.userborn.enable`, decryption runs in systemd units instead of activation scripts. Then:
+
+- `users` secrets must be owned by `root:root`: they are decrypted before any user exists. Evaluation fails otherwise.
+- The filesystem holding `clan.core.vars.age.secretLocation` must be mounted in the initrd (`neededForBoot = true`), since `users` secrets are decrypted before stage-2 mounts.
+- `services` secrets are decrypted before `sysinit.target`, after local filesystems. A local mount or `crypttab` entry that waits for a `services` secret creates an ordering cycle.
+
 ## Configuration Reference
 
 ### `vars.settings.secretStore`
