@@ -67,19 +67,23 @@ def handle_io(
     cwd: Path | None = None,
     env: dict[str, str] | None = None,
 ) -> tuple[str, str, bytes]:
-    rlist = [
-        process.stdout,
-        process.stderr,
-    ]  # rlist is a list of file descriptors to be monitored for read events
-    wlist = (
-        [process.stdin] if input_bytes is not None else []
-    )  # wlist is a list of file descriptors to be monitored for write events
+    # rlist is a list of file descriptors to be monitored for read events
+    rlist: list[IO[Any]] = [
+        fd for fd in (process.stdout, process.stderr) if fd is not None
+    ]
+    # wlist is a list of file descriptors to be monitored for write events
+    wlist: list[IO[Any]] = []
+    if input_bytes is not None:
+        if process.stdin is None:
+            msg = "Process stdin is unexpectedly None"
+            raise ClanError(msg)
+        wlist.append(process.stdin)
     stdout_buf = bytearray()
     stderr_buf = bytearray()
     start = time.time()
 
     # Function to handle file descriptors
-    def handle_fd(fd: IO[Any] | None, readlist: list[IO[Any] | None]) -> bytes:
+    def handle_fd(fd: IO[Any] | None, readlist: list[IO[Any]]) -> bytes:
         if fd and fd in readlist:
             read = os.read(fd.fileno(), 4096)
             if len(read) != 0:

@@ -49,4 +49,4 @@ The configuration includes automated local snapshots via [`btrbk`](https://digin
 ### Technical Implementation Notes
 
 - Root Partition Reference: The rollback script targets the local variable `rootPartition` which is set to `${config.disko.devices.disk."main".device}-part3` by default. Ensure the partition matches the priority index in the `disko` config.
-- Initrd: This setup requires `boot.initrd.systemd.enable = true` to handle the complex pre-mount logic.
+- Initrd: This setup relies on systemd initrd to handle the complex pre-mount logic.

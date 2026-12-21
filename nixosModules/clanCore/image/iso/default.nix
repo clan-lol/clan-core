@@ -90,7 +90,6 @@ in
     # permissions of existing parent directories.
     image.modules.iso =
       {
-        config,
         lib,
         pkgs,
         ...
@@ -99,60 +98,48 @@ in
         imports = [
           ./serial.nix
         ];
-        config = lib.mkMerge [
-          {
-            # Reduce compression level to speedup build times
-            isoImage.squashfsCompression = lib.mkOverride 900 "zstd -Xcompression-level 5";
+        config = {
+          # Reduce compression level to speedup build times
+          isoImage.squashfsCompression = lib.mkOverride 900 "zstd -Xcompression-level 5";
 
-            # Enable EFI boot (required for aarch64 which has no BIOS)
-            isoImage.makeEfiBootable = true;
+          # Enable EFI boot (required for aarch64 which has no BIOS)
+          isoImage.makeEfiBootable = true;
 
-            # Enable hybrid USB boot for BIOS systems
-            isoImage.makeUsbBootable = true;
+          # Enable hybrid USB boot for BIOS systems
+          isoImage.makeUsbBootable = true;
 
-            # Virtio modules so the ISO can boot in QEMU/KVM VMs
-            boot.initrd.availableKernelModules = [
-              "virtio_pci"
-              "virtio_scsi"
-              "virtio_blk"
-            ];
+          # Virtio modules so the ISO can boot in QEMU/KVM VMs
+          boot.initrd.availableKernelModules = [
+            "virtio_pci"
+            "virtio_scsi"
+            "virtio_blk"
+          ];
 
-            # Reduce grub bootloader timeout from 10 seconds to 1 second
-            boot.loader.timeout = lib.mkForce 1;
-          }
-          # Scripted initrd: nix store is at /mnt-root/nix/store during postMountCommands
-          (lib.mkIf (!config.boot.initrd.systemd.enable) {
-            boot.initrd.postMountCommands = lib.mkAfter ''
-              if [ -e /mnt-root/iso/extra-files.tar ]; then
-                /mnt-root${lib.getExe pkgs.gnutar} --no-overwrite-dir -xf /mnt-root/iso/extra-files.tar -C /mnt-root/
-              fi
-            '';
-          })
+          # Reduce grub bootloader timeout from 10 seconds to 1 second
+          boot.loader.timeout = lib.mkForce 1;
 
-          # Systemd initrd: include tar and define extraction service
-          (lib.mkIf config.boot.initrd.systemd.enable {
-            boot.initrd.systemd.storePaths = [ (lib.getExe pkgs.gnutar) ];
+          # Include tar and define extraction service
+          boot.initrd.systemd.storePaths = [ (lib.getExe pkgs.gnutar) ];
 
-            boot.initrd.systemd.services.clan-extra-files = {
-              description = "Extract extra files from ISO tarball";
-              wantedBy = [ "initrd-fs.target" ];
-              after = [ "sysroot-iso.mount" ];
-              before = [ "initrd-fs.target" ];
-              unitConfig = {
-                ConditionPathExists = "/sysroot/iso/extra-files.tar";
-                OnFailure = "emergency.target";
-              };
-              serviceConfig = {
-                Type = "oneshot";
-                RemainAfterExit = true;
-              };
-              script = ''
-                set -xe
-                ${lib.getExe pkgs.gnutar} --no-overwrite-dir -xf /sysroot/iso/extra-files.tar -C /sysroot/
-              '';
+          boot.initrd.systemd.services.clan-extra-files = {
+            description = "Extract extra files from ISO tarball";
+            wantedBy = [ "initrd-fs.target" ];
+            after = [ "sysroot-iso.mount" ];
+            before = [ "initrd-fs.target" ];
+            unitConfig = {
+              ConditionPathExists = "/sysroot/iso/extra-files.tar";
+              OnFailure = "emergency.target";
             };
-          })
-        ];
+            serviceConfig = {
+              Type = "oneshot";
+              RemainAfterExit = true;
+            };
+            script = ''
+              set -xe
+              ${lib.getExe pkgs.gnutar} --no-overwrite-dir -xf /sysroot/iso/extra-files.tar -C /sysroot/
+            '';
+          };
+        };
       };
   };
 }

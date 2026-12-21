@@ -7,6 +7,7 @@
 - **Upgrade one non-critical machine first.** Pick a machine whose loss of
   connectivity will not lock you out, and make sure you have an SSH fallback
   that does **not** go over ZeroTier.
+
 - **Keep config changes minimal.** If your network worked before the bump, do
   not rewrite your inventory.
 
