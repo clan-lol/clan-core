@@ -6,6 +6,7 @@ import shlex
 import uuid
 from contextlib import ExitStack
 from typing import TYPE_CHECKING, Any, Literal, cast
+from urllib.parse import urlencode
 
 from clan_cli.hyperlink import hyperlink_same_text_and_url
 from clan_cli.vars.upload import upload_secret_vars
@@ -199,7 +200,32 @@ def _flake_store_path(flake: Flake, flake_data: dict[str, Any] | None = None) ->
     return flake.store_path
 
 
-def upload_sources(machine: Machine, remote: Remote, upload_inputs: bool) -> str:
+def _flake_ref(flake_store_path: str, flake_data: dict[str, Any]) -> str:
+    """Return a flake reference to the flake's store path that keeps its revision.
+
+    Referring to the bare store path evaluates it as a ``path:`` flake, which
+    drops the ``rev``, ``revCount`` and ``lastModified`` of the original flake
+    (e.g. a Git checkout), so ``self.rev`` would be unset and the machine
+    couldn't set ``system.configurationRevision`` from it.  ``path:`` flakes
+    accept these attributes as URL parameters, so pass on the ones the locked
+    flake has.  Dirty Git trees only have a ``dirtyRev``, which ``path:`` flakes
+    don't support, so they stay without a ``rev``.
+    """
+    locked = flake_data.get("locked", {})
+    attrs = {
+        key: locked[key] for key in ("rev", "revCount", "lastModified") if key in locked
+    }
+    if not attrs:
+        return flake_store_path
+    return f"path:{flake_store_path}?{urlencode(attrs)}"
+
+
+def upload_sources(
+    machine: Machine,
+    remote: Remote,
+    upload_inputs: bool,
+    flake_data: dict[str, Any] | None = None,
+) -> str:
     """Upload the flake sources to a remote build host.
 
     This uses ``nix copy`` or ``nix flake archive`` to transfer the flake
@@ -210,7 +236,8 @@ def upload_sources(machine: Machine, remote: Remote, upload_inputs: bool) -> str
     env = remote.nix_ssh_env(os.environ.copy())
 
     flake_url = machine.flake.identifier
-    flake_data = nix_metadata(flake_url)
+    if flake_data is None:
+        flake_data = nix_metadata(flake_url)
     has_path_inputs = any(
         is_local_input(node) for node in flake_data["locks"]["nodes"].values()
     )
@@ -296,7 +323,7 @@ def upload_sources(machine: Machine, remote: Remote, upload_inputs: bool) -> str
 
 def _nixos_build(
     machine: Machine,
-    flake_store_path: str,
+    flake_ref: str,
     build_host: "Host",
     nix_options: list[str],
 ) -> str:
@@ -304,7 +331,9 @@ def _nixos_build(
 
     Returns the store path of the built system configuration.
     """
-    attr = f'{flake_store_path}#nixosConfigurations."{machine.name}".config.system.build.toplevel'
+    attr = (
+        f'{flake_ref}#nixosConfigurations."{machine.name}".config.system.build.toplevel'
+    )
     # local=False when the build runs on a remote host, so that
     # host-specific flags like --store (test suite) are omitted.
     cmd = nix_build([attr, *nix_options], local=not isinstance(build_host, Remote))
@@ -614,15 +643,19 @@ def run_machine_update(
         # Upload the flake's source to the build host.  When building
         # locally the sources are already present, so we only need the
         # flake store path for the --flake argument.
+        flake_data = nix_metadata(machine.flake.identifier)
         if isinstance(_build_host, Remote):
-            flake_store_path = upload_sources(machine, _build_host, upload_inputs)
+            flake_store_path = upload_sources(
+                machine, _build_host, upload_inputs, flake_data
+            )
         else:
-            flake_store_path = _flake_store_path(machine.flake)
+            flake_store_path = _flake_store_path(machine.flake, flake_data)
+        flake_ref = _flake_ref(flake_store_path, flake_data)
 
         if machine._class_ == "nixos":
             _update_nixos(
                 machine=machine,
-                flake_store_path=flake_store_path,
+                flake_ref=flake_ref,
                 build_host=_build_host,
                 target_host=_target_host,
                 target_host_root=target_host_root,
@@ -631,7 +664,7 @@ def run_machine_update(
         elif machine._class_ == "darwin":
             _update_darwin(
                 machine=machine,
-                flake_store_path=flake_store_path,
+                flake_ref=flake_ref,
                 build_host=_build_host,
                 target_host=_target_host,
                 target_host_root=target_host_root,
@@ -643,7 +676,7 @@ def run_machine_update(
 
 def _update_nixos(
     machine: Machine,
-    flake_store_path: str,
+    flake_ref: str,
     build_host: "Host",
     target_host: "Host",
     target_host_root: "Host",
@@ -661,7 +694,7 @@ def _update_nixos(
     # 1. Build — no NIX_SSHOPTS needed, nix build doesn't SSH anywhere.
     config_path = _nixos_build(
         machine=machine,
-        flake_store_path=flake_store_path,
+        flake_ref=flake_ref,
         build_host=build_host,
         nix_options=nix_options,
     )
@@ -707,7 +740,7 @@ def _update_nixos(
 
 def _build_darwin_rebuild_cmd(
     machine_name: str,
-    flake_store_path: str,
+    flake_ref: str,
     nix_options: list[str],
 ) -> list[str]:
     """Build the darwin-rebuild switch command.
@@ -721,13 +754,13 @@ def _build_darwin_rebuild_cmd(
         "switch",
         *nix_options,
         "--flake",
-        f"{flake_store_path}#{machine_name}",
+        f"{flake_ref}#{machine_name}",
     ]
 
 
 def _update_darwin(
     machine: Machine,
-    flake_store_path: str,
+    flake_ref: str,
     build_host: "Host",
     target_host: "Host",
     target_host_root: "Host",
@@ -742,7 +775,7 @@ def _update_darwin(
     if isinstance(build_host, Remote):
         extra_env = build_host.nix_ssh_env(control_master=False)
 
-    switch_cmd = _build_darwin_rebuild_cmd(machine.name, flake_store_path, nix_options)
+    switch_cmd = _build_darwin_rebuild_cmd(machine.name, flake_ref, nix_options)
 
     build_host.run(
         switch_cmd,
