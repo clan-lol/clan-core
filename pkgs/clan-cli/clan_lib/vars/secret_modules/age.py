@@ -539,10 +539,15 @@ class SecretStore(StoreBase):
         # Write sidecar recipients file for secrets whose recipients can change:
         # - Shared secrets (machine list can change)
         # - Non-deployed secrets (encrypted to user/admin recipients that can change)
+        # Otherwise remove a sidecar left over from before (e.g. the var was
+        # deploy = false), as get() would trust its stale recipients.
+        changed = [secret_file]
+        recipients_file = self._recipients_file(secret_file)
         if isinstance(generator.placement, Shared) or not policy.deploy:
-            changed = [secret_file, self._write_recipients(secret_file, recipients)]
-        else:
-            changed = [secret_file]
+            changed.append(self._write_recipients(secret_file, recipients))
+        elif recipients_file.exists():
+            recipients_file.unlink()
+            changed.append(recipients_file)
         return self._changed_files(changed, f"vars: update {generator.name}/{name}")
 
     def get(
@@ -626,12 +631,13 @@ class SecretStore(StoreBase):
     def delete(self, generator: GeneratorId, name: str) -> Iterable[Path]:
         """Delete a secret."""
         secret_file = self.secret_path(generator, name)
-        deleted_files: list[Path] = []
-        deleted_secrets: list[Path] = []
-        if secret_file.exists():
-            secret_file.unlink()
-            deleted_files.append(secret_file)
-            deleted_secrets.append(secret_file)
+        deleted_secrets = [
+            f for f in (secret_file, self._recipients_file(secret_file)) if f.exists()
+        ]
+        deleted_files = list(deleted_secrets)
+        for f in deleted_secrets:
+            f.unlink()
+        if deleted_secrets:
             # Clean up empty parent directories
             parent = secret_file.parent
             while parent != self.secrets_dir() and parent.exists():

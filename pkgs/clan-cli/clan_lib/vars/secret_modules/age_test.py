@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from clan_lib.errors import ClanError
-from clan_lib.vars._types import GeneratorId, PerMachine, Shared
+from clan_lib.vars._types import GeneratorId, PerMachine, Shared, StoreRequest
 
 from . import age
 
@@ -57,8 +57,12 @@ def store(
     def run_age_decrypt_with_key(path: Path, machine_key: bytes) -> bytes:
         return decrypt(path, pubkey(machine_key.decode()))
 
+    def run_age_encrypt(value: bytes, recipients: list[str], output_file: Path) -> None:
+        write_encrypted(output_file, recipients, value.decode())
+
     monkeypatch.setattr(store, "_run_age_decrypt", run_age_decrypt)
     monkeypatch.setattr(store, "_run_age_decrypt_with_key", run_age_decrypt_with_key)
+    monkeypatch.setattr(store, "_run_age_encrypt", run_age_encrypt)
     return store
 
 
@@ -171,3 +175,34 @@ def test_failed_machine_key_decryption_is_not_cached(store: age.SecretStore) -> 
 
     write_encrypted(key_file, [USER], "gaia")
     assert store.decrypt_machine_key("gaia") == b"gaia"
+
+
+def test_set_deployed_removes_stale_sidecar(
+    store: age.SecretStore, user_decrypts: list[str]
+) -> None:
+    # Previously deploy = false, so encrypted to the user with a sidecar
+    generator = GeneratorId(name="hash", placement=PerMachine("gaia"))
+    add_secret(store, generator, [USER], sidecar=[USER])
+    secret_file = store.secret_path(generator, "value")
+    recipients_file = store._recipients_file(secret_file)
+
+    request = StoreRequest(placement=generator.placement, deploy=["gaia"], machines=[])
+    changed = store._set(generator, "value", b"new", request)
+
+    assert not recipients_file.exists()
+    assert changed == [secret_file, recipients_file]
+    assert store.get(generator, "value") == b"new"
+    assert user_decrypts == ["age-keys/machines/gaia/key.age"]
+
+
+def test_delete_removes_sidecar(store: age.SecretStore) -> None:
+    generator = GeneratorId(name="wifi", placement=Shared())
+    add_secret(store, generator, [pubkey("gaia")], sidecar=[pubkey("gaia")])
+    secret_file = store.secret_path(generator, "value")
+    recipients_file = store._recipients_file(secret_file)
+
+    deleted = list(store.delete(generator, "value"))
+
+    assert secret_file in deleted
+    assert recipients_file in deleted
+    assert not secret_file.parent.exists()
