@@ -576,10 +576,14 @@ class SecretStore(StoreBase):
                 candidates = [machine]
             case Shared():
                 # The secret may not be encrypted to all machines yet (e.g.
-                # before fix() re-encrypts it).
+                # before fix() re-encrypts it). Try machine keys that are
+                # already decrypted first.
                 machines_dir = self.secrets_dir() / "age-keys" / "machines"
                 candidates = (
-                    sorted(d.name for d in machines_dir.iterdir() if d.is_dir())
+                    sorted(
+                        (d.name for d in machines_dir.iterdir() if d.is_dir()),
+                        key=lambda m: (m not in self._machine_keys, m),
+                    )
                     if machines_dir.exists()
                     else []
                 )

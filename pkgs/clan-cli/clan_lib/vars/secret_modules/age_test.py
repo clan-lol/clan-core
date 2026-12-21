@@ -118,6 +118,18 @@ def test_shared_user_secret_skips_machine_keys(
     assert user_decrypts == ["clan-vars/shared/ca/value/value.age"]
 
 
+def test_shared_secret_prefers_decrypted_machine_key(
+    store: age.SecretStore, user_decrypts: list[str]
+) -> None:
+    store.decrypt_machine_key("sigma")
+    generator = GeneratorId(name="wifi", placement=Shared())
+    recipients = [pubkey("gaia"), pubkey("sigma")]
+    add_secret(store, generator, recipients, sidecar=recipients)
+
+    assert store.get(generator, "value") == b"secret"
+    assert user_decrypts == ["age-keys/machines/sigma/key.age"]
+
+
 def test_without_sidecar_tries_machine_key_first(
     store: age.SecretStore, user_decrypts: list[str]
 ) -> None:

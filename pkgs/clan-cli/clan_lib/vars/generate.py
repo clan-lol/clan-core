@@ -26,6 +26,7 @@ from clan_lib.vars.generator import (
 )
 from clan_lib.vars.migrations import run_migrations
 from clan_lib.vars.prompt import ask
+from clan_lib.vars.secret_modules import age
 from clan_lib.vars.var import Var
 
 if TYPE_CHECKING:
@@ -148,6 +149,9 @@ def get_generators(
 
     # Cache decrypted secrets to avoid repeated decryption for shared generators
     secret_cache: dict[Path, bytes] = {}
+    # Each machine has its own store, but decrypting a machine key may prompt
+    # the user, so share the decrypted age machine keys between them
+    machine_keys: dict[str, bytes] = {}
 
     all_generators = get_machine_generators(
         all_machines,
@@ -158,10 +162,14 @@ def get_generators(
         flake,
     )
 
-    # Inject shared secret cache into all secret stores
+    # Inject shared caches into all secret stores
     for gen in all_generators + machines_generators:
-        if gen._secret_store is not None:  # noqa: SLF001
-            gen._secret_store._secret_cache = secret_cache  # noqa: SLF001
+        store = gen._secret_store  # noqa: SLF001
+        if store is None:
+            continue
+        store._secret_cache = secret_cache  # noqa: SLF001
+        if isinstance(store, age.SecretStore):
+            store._machine_keys = machine_keys  # noqa: SLF001
 
     requested_generators = {
         generator.key: generator for generator in machines_generators
