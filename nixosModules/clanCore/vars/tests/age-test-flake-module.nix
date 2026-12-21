@@ -183,7 +183,6 @@
               clan.core.settings.directory = lib.mkForce ./.;
 
               services.userborn.enable = true;
-              boot.initrd.systemd.enable = true;
               system.etc.overlay = {
                 enable = true;
                 mutable = true;
