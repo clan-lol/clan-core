@@ -57,7 +57,10 @@ corresponding file instead.
 
 ### Removed `boot.initrd.systemd.enable` to match nixpkgs
 
-NixOS 26.11 removed scripted initrd and the option `boot.initrd.systemd.enable` no longer exists. Remove any usages of the option from your configuration. Additionally, this mean the installer ISO now only supports systemd initrd.
+NixOS 26.11 removed the scripted initrd, and the option
+`boot.initrd.systemd.enable` no longer exists: setting it now fails evaluation.
+Remove any usage of the option from your configuration. The installer ISO now
+only supports the systemd initrd.
 
 ## Fixes
 
