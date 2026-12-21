@@ -11,7 +11,10 @@
   manifest.categories = [ "Network" ];
   manifest.readme = builtins.readFile ./README.md;
   manifest.exports.out = [ "dataMesher" ];
-  manifest.exports.inputs = [ "endpoints" ];
+  manifest.exports.inputs = [
+    "endpoints"
+    "peer"
+  ];
 
   # Push role — machines that can sign and send the zone file to data-mesher
   roles.push = {
@@ -100,11 +103,17 @@
         exports,
         machine,
         mkExports,
+        roles,
         ...
       }:
       {
 
-        exports = mkExports { };
+        exports = mkExports {
+          # Per-machine A/AAAA records are published under the signed `dns`
+          # namespace with the node's own identity key (data-mesher ADR 0008),
+          # so machines come and go without registering keys per file name.
+          dataMesher.namespaces = [ "dns" ];
+        };
 
         nixosModule =
           {
@@ -156,6 +165,90 @@
               ) allExports
             );
 
+            # ---- Per-machine A/AAAA records ------------------------------
+            #
+            # Mesh services (zerotier, yggdrasil, mycelium, ...) announce their
+            # addresses through `peer.hosts`. Every machine publishes only its
+            # own addresses, as a fragment under its own signed-namespace path
+            # (data-mesher ADR 0008). Receivers accept a fragment only for the
+            # machine whose identity key signed it (`dm-dns sync`), so one IP
+            # change never regenerates or re-pushes a clan-wide file.
+            #
+            # Values are read like yggdrasil reads them: plain strings, or var
+            # references through the public value store, where a var that is not
+            # generated yet yields "" instead of failing evaluation. Only this
+            # machine's own vars count: publishing another machine's address
+            # under this hostname would be a lie. The internet service announces
+            # how to reach a machine from outside, not a mesh address, so it is
+            # skipped.
+            hostValue =
+              item:
+              if item ? plain then
+                if item.plain == null then "" else item.plain
+              else if item ? var && item.var.machine == machine.name then
+                clanLib.getPublicValue (item.var // { default = ""; })
+              else
+                "";
+
+            machineAddresses = lib.unique (
+              lib.filter (address: address != "") (
+                lib.concatLists (
+                  lib.mapAttrsToList (
+                    scopeKey: exportValue:
+                    lib.optionals ((clanLib.parseScope scopeKey).serviceName != "clan-core/internet") (
+                      map (item: lib.trim (hostValue item)) (exportValue.peer.hosts or [ ])
+                    )
+                  ) machineExports
+                )
+              )
+            );
+
+            # Public identity keys of the dm-dns machines. A fragment's path is
+            # the signer's key, which maps it back to the one machine whose
+            # records it may contain. Machines without a generated identity yet
+            # are left out until they have one.
+            identities = lib.filterAttrs (_: pem: pem != null) (
+              lib.mapAttrs (
+                name: _:
+                clanLib.getPublicValue {
+                  flake = config.clan.core.settings.directory;
+                  machine = name;
+                  generator = "data-mesher-node-identity";
+                  file = "identity.pub";
+                  default = null;
+                }
+              ) roles.default.machines
+            );
+            identitiesFile = pkgs.writeText "dm-dns-identities.json" (builtins.toJSON identities);
+            addressesFile = pkgs.writeText "dm-dns-addresses.json" (builtins.toJSON machineAddresses);
+
+            # The identity key and certificate that sign the fragment.
+            meshVars =
+              let
+                generators = config.clan.core.vars.generators;
+                identity = generators."data-mesher-node-identity" or null;
+                network = generators."data-mesher-network" or null;
+              in
+              if identity == null || network == null then
+                null
+              else
+                {
+                  identityKey = toString identity.files."identity.key".path;
+                  identityCert = toString identity.files."identity.cert".path;
+                  networkPub = toString network.files."network.pub".path;
+                };
+
+            hasMachineRecords = meshVars != null && identities ? ${machine.name} && machineAddresses != [ ];
+
+            # Records expire after 24h; the timer refreshes every 6h.
+            recordTtl = "24h";
+            refreshInterval = "6h";
+
+            # Publishes this machine's records and validates received ones.
+            dmDns = pkgs.writers.writePython3Bin "dm-dns" {
+              flakeIgnore = [ "E501" ];
+            } (builtins.readFile ./dm-dns.py);
+
             internalListenAddresses = config.clan.core.networking.internalListenAddresses;
 
             # Zone file content distributed via data-mesher. The local-zone itself
@@ -173,9 +266,20 @@
             );
 
             dmFilesDir = "/var/lib/data-mesher/files/home/dns";
+
+            # unbound only loads the validated zone, never data-mesher's files.
+            zoneDir = "/var/lib/dm-dns";
+            unboundControl = "${config.services.unbound.package}/bin/unbound-control -s /run/unbound/unbound.ctl";
           in
           lib.mkMerge [
             {
+              # Warn rather than assert: a machine that announces peer.hosts
+              # without data-mesher used to silently publish nothing, and
+              # failing evaluation here would break such configs outright.
+              warnings = lib.optionals (machineAddresses != [ ] && meshVars == null) [
+                "dm-dns: '${machine.name}' announces `peer.hosts` but has no data-mesher identity vars, so its A/AAAA records cannot be published. Enable the data-mesher service on this machine."
+              ];
+
               # Zone file content to be signed and pushed to data-mesher
               clan.core.vars.generators.dm-dns = {
                 share = true;
@@ -193,8 +297,8 @@
               # Create dns subdirectory in data-mesher's file storage early in boot
               services.data-mesher.pluginDirectories = [ "dns" ];
 
-              # Add unbound to data-mesher group so it can read distributed zone files
-              users.users.unbound.extraGroups = [ config.services.data-mesher.group ];
+              # `dm-dns key-id <identity.pub>` names a machine's fragment file.
+              environment.systemPackages = [ dmDns ];
 
               # Route only the clan domain to unbound. A dns-delegate is not a
               # default route; DNS= in resolved.conf would be, and would send
@@ -223,8 +327,8 @@
                     # A/AAAA records from networking.hosts
                     local-data = localDataFromHosts;
 
-                    # Zone data (CNAME entries etc.) distributed via data-mesher
-                    include = ''"${dmFilesDir}/*"'';
+                    # Records received via data-mesher, validated by dm-dns-zone
+                    include = ''"${zoneDir}/*.conf"'';
                   };
                   # Only names outside the clan domain (e.g. CNAME targets) are
                   # forwarded; resolved sends those to the uplink, not back here.
@@ -237,30 +341,143 @@
                 };
               };
 
-              # Allow unbound's sandbox to access data-mesher's dns file directory
-              systemd.services.unbound.after = [ "data-mesher.service" ];
-              systemd.services.unbound.serviceConfig.BindReadOnlyPaths = [ dmFilesDir ];
+              # Build the validated zone before unbound starts. unbound restarts
+              # when the set of identities changes, which re-runs the sync.
+              systemd.services.unbound = {
+                wants = [ "dm-dns-zone.service" ];
+                after = [
+                  "data-mesher.service"
+                  "dm-dns-zone.service"
+                ];
+                restartTriggers = [ identitiesFile ];
+                # "-": the directory is missing until dm-dns-zone first ran.
+                serviceConfig.BindReadOnlyPaths = [ "-${zoneDir}" ];
+              };
 
-              # Watch for zone file changes from data-mesher and reload unbound
-              systemd.paths.unbound-reload-zones = {
-                description = "Watch for zone file changes";
+              # dm-dns-zone parses data received from the network, so it runs as
+              # its own unprivileged user. data-mesher's files are 0640 in
+              # data-mesher's group.
+              users.users.dm-dns = {
+                isSystemUser = true;
+                group = "dm-dns";
+              };
+              users.groups.dm-dns = { };
+
+              # Rebuild the zone and reload unbound whenever data-mesher's files
+              # change (pushes, new fragments, expiry).
+              systemd.paths.dm-dns-zone = {
+                description = "Watch for clan DNS zone file changes";
                 wantedBy = [ "multi-user.target" ];
                 pathConfig = {
                   PathChanged = dmFilesDir;
-                  Unit = "unbound-reload-zones.service";
+                  Unit = "dm-dns-zone.service";
                 };
               };
 
-              systemd.services.unbound-reload-zones = {
-                description = "Reload unbound zone configuration";
-                after = [ "unbound.service" ];
-                requires = [ "unbound.service" ];
+              systemd.services.dm-dns-zone = {
+                description = "Validate received clan DNS records for unbound";
+                after = [ "data-mesher.service" ];
                 serviceConfig = {
                   Type = "oneshot";
-                  ExecStart = "${config.services.unbound.package}/bin/unbound-control -s /run/unbound/unbound.ctl reload";
+                  User = "dm-dns";
+                  Group = "dm-dns";
+                  SupplementaryGroups = [ config.services.data-mesher.group ];
+                  StateDirectory = "dm-dns";
+                  StateDirectoryMode = "0755";
+                  UMask = "0022";
+                  ExecStart = lib.concatStringsSep " " [
+                    "${dmDns}/bin/dm-dns sync"
+                    "--domain ${domain}"
+                    "--identities ${identitiesFile}"
+                    "--files-dir ${dmFilesDir}"
+                    "--out ${zoneDir}/zone.conf"
+                  ];
+                  # "+": only the reload needs access to unbound's control socket.
+                  # "-": fails harmlessly when this runs ahead of unbound's start.
+                  ExecStartPost = "+-${unboundControl} reload";
+                  # A failed run (e.g. the reload failing to spawn) leaves unbound
+                  # on the old zone until data-mesher's files change again.
+                  Restart = "on-failure";
+                  RestartSec = "2s";
+
+                  CapabilityBoundingSet = "";
+                  NoNewPrivileges = true;
+                  PrivateNetwork = true;
+                  RestrictAddressFamilies = [ "AF_UNIX" ];
+                  PrivateDevices = true;
+                  PrivateTmp = true;
+                  ProtectSystem = "strict";
+                  ProtectHome = true;
+                  ProtectProc = "invisible";
+                  ProcSubset = "pid";
+                  ProtectClock = true;
+                  ProtectHostname = true;
+                  ProtectKernelLogs = true;
+                  ProtectKernelModules = true;
+                  ProtectKernelTunables = true;
+                  ProtectControlGroups = true;
+                  RestrictNamespaces = true;
+                  RestrictRealtime = true;
+                  RestrictSUIDSGID = true;
+                  LockPersonality = true;
+                  MemoryDenyWriteExecute = true;
+                  SystemCallArchitectures = "native";
+                  SystemCallFilter = [
+                    "@system-service"
+                    "~@privileged @resources"
+                  ];
                 };
               };
             }
+
+            # Publish this machine's own A/AAAA records into the shared zone.
+            (lib.mkIf hasMachineRecords {
+              systemd.services.dm-dns-publish = {
+                description = "Publish this machine's A/AAAA records to the clan DNS zone";
+                wantedBy = [ "multi-user.target" ];
+                after = [
+                  "data-mesher.service"
+                  "network-online.target"
+                ];
+                wants = [
+                  "data-mesher.service"
+                  "network-online.target"
+                ];
+                path = [ config.services.data-mesher.package ];
+                serviceConfig = {
+                  # No RemainAfterExit: the timer can only start an inactive unit.
+                  Type = "oneshot";
+                  # The identity key and certificate are secret vars owned by the
+                  # data-mesher user.
+                  User = config.services.data-mesher.user;
+                  Group = config.services.data-mesher.group;
+                  ExecStart = lib.concatStringsSep " " [
+                    "${dmDns}/bin/dm-dns publish"
+                    "--machine ${machine.name}"
+                    "--domain ${domain}"
+                    "--identities ${identitiesFile}"
+                    "--addresses ${addressesFile}"
+                    "--network-id ${meshVars.networkPub}"
+                    "--key ${meshVars.identityKey}"
+                    "--cert ${meshVars.identityCert}"
+                    "--ttl ${recordTtl}"
+                  ];
+                  # The node may not have joined the network yet right after boot.
+                  Restart = "on-failure";
+                  RestartSec = "15s";
+                };
+              };
+
+              systemd.timers.dm-dns-publish = {
+                description = "Refresh this machine's clan DNS records before they expire";
+                wantedBy = [ "timers.target" ];
+                timerConfig = {
+                  OnBootSec = "20s";
+                  OnUnitActiveSec = refreshInterval;
+                  RandomizedDelaySec = "5m";
+                };
+              };
+            })
 
             # Restrict internal virtualHosts to VPN addresses only
             (lib.mkIf (internalListenAddresses != [ ]) (

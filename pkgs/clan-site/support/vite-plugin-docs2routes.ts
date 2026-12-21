@@ -38,9 +38,9 @@ export default function vitePluginDocs2routes(): PluginOption {
         );
       }
 
-      server.watcher.add([siteConfigPath, dir]);
+      server.watcher.add([siteConfigPath, config.docsNavFile, dir]);
       server.watcher.on("change", (filename) => {
-        if (filename === siteConfigPath) {
+        if (filename === siteConfigPath || filename === config.docsNavFile) {
           (async (): Promise<void> => {
             docs = await ServerDocs.init();
           })();

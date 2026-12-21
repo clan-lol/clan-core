@@ -69,6 +69,14 @@ let
       let
         destFile = "${targetDir}/${f.rel_dir}/${f.fileName}";
         destDir = "${targetDir}/${f.rel_dir}";
+        # No users exist yet in the users phase; files stay root:root.
+        install = ''
+          age --decrypt -i "$key" -o "${destFile}" "${f.src}"
+          chmod ${f.mode} "${destFile}"
+        ''
+        + lib.optionalString (phase != "users") ''
+          chown ${f.owner}:${f.group} "${destFile}"
+        '';
       in
       ''
         mkdir -p "${destDir}"
@@ -77,19 +85,13 @@ let
         if externalStore then
           ''
             if [ -e "${f.src}" ]; then
-              age --decrypt -i "$key" -o "${destFile}" "${f.src}"
-              chmod ${f.mode} "${destFile}"
-              chown ${f.owner}:${f.group} "${destFile}"
+              ${install}
             else
               echo "WARNING: encrypted secret ${f.src} not found, skipping" >&2
             fi
           ''
         else
-          ''
-            age --decrypt -i "$key" -o "${destFile}" "${f.src}"
-            chmod ${f.mode} "${destFile}"
-            chown ${f.owner}:${f.group} "${destFile}"
-          ''
+          install
       )
     ) phaseFiles;
 
@@ -253,8 +255,31 @@ in
           }
         );
   }
-  # ── NixOS: activation scripts ──────────────────────────────────────
+  # ── NixOS: assertions and activation scripts ───────────────────────
   // lib.optionalAttrs isNixOS {
+    assertions = lib.mkIf (config.clan.core.vars.settings.secretStore == "age") (
+      lib.concatLists (
+        lib.mapAttrsToList (
+          genName: gen:
+          lib.mapAttrsToList (fileName: file: {
+            assertion =
+              !(file.secret && file.deploy && file.neededFor == "users")
+              || (
+                lib.elem file.owner [
+                  "root"
+                  "0"
+                ]
+                && lib.elem file.group [
+                  "root"
+                  "0"
+                ]
+              );
+            message = ''clan.core.vars.generators.${genName}.files.${fileName}: neededFor = "users" secrets are decrypted before users exist, so they must be root:root, not ${file.owner}:${file.group}.'';
+          }) gen.files
+        ) config.clan.core.vars.generators
+      )
+    );
+
     system.activationScripts =
       lib.mkIf ((config.clan.core.vars.settings.secretStore == "age") && !useSystemdActivation)
         {
@@ -299,6 +324,9 @@ in
     systemd.services =
       lib.mkIf ((config.clan.core.vars.settings.secretStore == "age") && useSystemdActivation)
         {
+          # Unlike sops-nix, no WantsMountsFor= on the key: this runs before
+          # userborn/sysusers, so waiting for a stage-2 mount is an ordering
+          # cycle. The key's filesystem must be neededForBoot.
           age-decrypt-user-secrets = lib.mkIf userSecrets {
             wantedBy = [ "systemd-sysusers.service" ];
             before = [ "systemd-sysusers.service" ];
@@ -314,8 +342,21 @@ in
           };
           age-decrypt-secrets = lib.mkIf normalSecrets {
             wantedBy = [ "sysinit.target" ];
-            after = [ "systemd-sysusers.service" ];
+            # Restarted with the other sysinit units on switch.
+            requiredBy = [ "sysinit-reactivation.target" ];
+            after = [
+              "local-fs.target"
+              "systemd-sysusers.service"
+            ];
+            # Services only order after sysinit.target, so finish before it.
+            before = [
+              "sysinit.target"
+              "sysinit-reactivation.target"
+              "shutdown.target"
+            ];
+            conflicts = [ "shutdown.target" ];
             unitConfig.DefaultDependencies = "no";
+            unitConfig.RequiresMountsFor = [ keyFile ];
 
             serviceConfig = {
               Type = "oneshot";
