@@ -123,12 +123,15 @@ in
               before = [ "NetworkManager-ensure-profiles.service" ];
               serviceConfig = {
                 Type = "oneshot";
+                UMask = "0077";
                 ExecStart = pkgs.writeShellScript "wifi-secrets" ''
                   set -euo pipefail
 
                   env_file=/run/secrets/NetworkManager/wifi-secrets-${instanceName}
                   mkdir -p "$(dirname "$env_file")"
-                  : > "$env_file"
+                  # Recreate the file, since truncating it would keep the
+                  #   permissions of an existing one
+                  rm -f "$env_file"
 
                   # Generate the secrets file
                   echo "Generating wifi secrets file: $env_file"
