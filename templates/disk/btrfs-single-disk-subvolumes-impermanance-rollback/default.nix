@@ -98,6 +98,8 @@ in
             timestamp=$(date --date="@$(stat --format=%Y /mnt/@root)" "+%Y-%m-%dT%H:%M:%S")
             echo "Moving @root to 'root.old.d/$timestamp'..."
             mv /mnt/@root "/mnt/root.old.d/$timestamp"
+            # mv keeps the old mtime, so start the 30 days now.
+            touch "/mnt/root.old.d/$timestamp"
         fi
 
         delete_subvolume_recursively() {

@@ -72,5 +72,10 @@
         )
         rollback()
         machine.succeed("test -e /mnt/root.old.d/plain")
+
+    with subtest("the previous root is kept after an uptime of more than 30 days"):
+        prepare("touch --date '40 days ago' /mnt/@root")
+        rollback()
+        machine.succeed("test -e /mnt/root.old.d/*/previous")
   '';
 }
