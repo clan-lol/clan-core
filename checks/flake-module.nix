@@ -82,6 +82,7 @@ in
           nixosTests = lib.optionalAttrs (pkgs.stdenv.hostPlatform.isLinux) {
 
             # Base Tests
+            nixos-test-disk-template-rollback = self.clanLib.test.baseTest ./disk-template-rollback nixosTestArgs;
             nixos-test-secrets = self.clanLib.test.baseTest ./secrets nixosTestArgs;
             nixos-test-wayland-proxy-virtwl = self.clanLib.test.baseTest ./wayland-proxy-virtwl nixosTestArgs;
 

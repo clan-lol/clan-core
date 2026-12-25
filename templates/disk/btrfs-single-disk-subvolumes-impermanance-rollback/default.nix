@@ -101,6 +101,12 @@ in
         fi
 
         delete_subvolume_recursively() {
+            # Given a plain directory, btrfs lists the subvolumes of its parent subvolume, including @home and @persist.
+            if ! btrfs subvolume show "$1" > /dev/null 2>&1; then
+                echo "Skipping '$1', it is not a subvolume."
+                return
+            fi
+
             IFS=$'\n'
             for subvolume in $(btrfs subvolume list -o "$1" | cut --fields 9- --delimiter ' '); do
                 delete_subvolume_recursively "/mnt/$subvolume"
@@ -109,7 +115,7 @@ in
             btrfs subvolume delete "$1"
         }
         echo "Deleting very old subvolumes..."
-        for subvolume in $(find /mnt/root.old.d/ -maxdepth 1 -mtime +30); do
+        for subvolume in $(find /mnt/root.old.d -mindepth 1 -maxdepth 1 -mtime +30); do
             delete_subvolume_recursively "$subvolume"
         done
 

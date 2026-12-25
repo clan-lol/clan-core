@@ -64,6 +64,14 @@ only supports the systemd initrd.
 
 ## Fixes
 
+### Disk templates: rollback could delete `@home` and `@persist`
+
+The rollback script in `btrfs-single-disk-subvolumes-impermanance-rollback`
+deleted every subvolume on the disk when `root.old.d` itself, or a plain
+directory in it, was older than 30 days. Machines that already use this
+template have their own copy of the script, so apply the same change to
+`machines/<name>/disko.nix`.
+
 ### yggdrasil: multicast peer discovery now actually on by default
 
 The empty `multicastInterfaces` default silently disabled multicast peer
