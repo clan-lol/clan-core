@@ -131,6 +131,36 @@ stdenv.mkDerivation (
           '';
         };
       };
+      # Checks the docs sources named in a site manifest, without building the
+      # site
+      checkDocs =
+        manifest:
+        stdenv.mkDerivation {
+          name = "docs-check";
+          inherit (finalAttrs)
+            pnpmRoot
+            src
+            pnpmDeps
+            ;
+          nativeBuildInputs = [
+            nodejs_24
+            pnpmConfigHook
+            clan-site-cli
+            clan-site-cli.pnpm
+          ];
+          env.CLAN_SITE_MANIFEST = manifest;
+          buildPhase = ''
+            runHook preBuild
+            cd ${finalAttrs.pnpmRoot}
+            clan-site check
+            runHook postBuild
+          '';
+          installPhase = ''
+            runHook preInstall
+            : >$out
+            runHook postInstall
+          '';
+        };
     };
   }
 )

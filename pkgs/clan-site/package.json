@@ -17,6 +17,7 @@
   "scripts": {
     "dev": "MODE=development vite dev --configLoader native --host --strictPort",
     "build": "MODE=production vite build --configLoader native",
+    "check": "node support/check-docs.ts",
     "prelint": "MODE=production vite build --configLoader native",
     "lint:prettier": "prettier --check .",
     "lint:eslint": "eslint --flag unstable_native_nodejs_ts_config --concurrency auto",
