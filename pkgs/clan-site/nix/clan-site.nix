@@ -12,7 +12,7 @@
   mona-sans,
   clan-site-assets,
   clan-site-cli,
-  generated-docs,
+  docs-manifest,
 }:
 let
   RED = "\\033[1;31m";
@@ -38,11 +38,7 @@ stdenv.mkDerivation (
     pnpmRoot = "pkgs/clan-site";
     src = lib.fileset.toSource {
       root = ../../../.;
-      fileset = lib.fileset.unions [
-        ../../../VERSION
-        ../../../docs
-        ../../../${finalAttrs.pnpmRoot}
-      ];
+      fileset = ../../../${finalAttrs.pnpmRoot};
     };
 
     nativeBuildInputs = [
@@ -62,7 +58,7 @@ stdenv.mkDerivation (
     );
 
     env = {
-      GENERATED_DOCS = generated-docs;
+      CLAN_SITE_MANIFEST = docs-manifest;
       PLAYWRIGHT_BROWSERS_PATH = playwright.browsers.override {
         withFfmpeg = false;
         withFirefox = false;
@@ -90,7 +86,10 @@ stdenv.mkDerivation (
       runHook postInstall
     '';
     passthru = {
-      devShellEnv = lib.removeAttrs finalAttrs.env [ "FONTCONFIG_FILE" ];
+      devShellEnv = lib.removeAttrs finalAttrs.env [
+        "FONTCONFIG_FILE"
+        "CLAN_SITE_MANIFEST"
+      ];
       devShellHook = ''
         mkdir -p src/lib/assets
         cp -R ${clan-site-assets}/* src/lib/assets

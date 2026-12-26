@@ -1,13 +1,12 @@
 import type { Config } from "@sveltejs/kit";
 import adapter from "@sveltejs/adapter-static";
 import { fileURLToPath } from "node:url";
-// Don't import version directly from ./clan-site.config.ts because that file
-// requires some env vars to be set. This file will be imported by
-// eslint.config.ts, which shouldn't require any env var to be set
-import { getVersion } from "#lib/util.server.ts";
+// Don't import version from ./clan-site.config.ts. eslint.config.ts imports
+// this file, and the site config does more work than eslint needs
+import { readManifest } from "#lib/util.server.ts";
 
 const DEV = process.env["MODE"] === "development";
-const version = await getVersion();
+const { version } = await readManifest();
 const svelteConfig: Config = {
   kit: {
     adapter: adapter({
@@ -41,7 +40,7 @@ const svelteConfig: Config = {
             .map((r) => `  - ${r}`)
             .join(
               "\n",
-            )}\n\nDoc pages must be listed in the docs nav file ('docsNavFile' in clan-site.config.ts) so that the sidebar links to them and the prerenderer can discover them.`,
+            )}\n\nDoc pages must be listed in the docs nav file ('docs.nav' in the site manifest) so that the sidebar links to them and the prerenderer can discover them.`,
         );
       },
     },

@@ -13,6 +13,7 @@ result*
 nixos.qcow2
 *.glade~
 /docs/out
+/docs/.site-manifest.json
 .local.env
 /docs-new
 
