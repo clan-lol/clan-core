@@ -148,4 +148,4 @@ clan-site build -s
 
 **A new page does not show up in the sidebar.** It is not listed in `docs/nav.json`. Add it there under the right section.
 
-**Edits in `docs/src/` do not reload the browser.** Check that the dev server is still running in the terminal where you ran `clan-site`. The watcher only picks up files under `docs/src/` and the generated docs directory, so a change elsewhere will not trigger HMR.
+**Edits in `docs/src/` do not reload the browser.** Check that the dev server is still running in the terminal where you ran `clan-site`. The watcher only picks up the files listed in the site manifest: `docs/src/`, `docs/nav.json`, and the generated docs directory. The devshell writes this manifest to `docs/.site-manifest.json`. A change elsewhere will not trigger HMR.

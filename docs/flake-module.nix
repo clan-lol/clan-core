@@ -15,9 +15,12 @@
         deploy-docs-v2 = pkgs.callPackage ./nix/deploy-docs-v2.nix {
           docs = self'.packages.clan-site;
         };
+      }
+      // pkgs.callPackages ./nix/manifest.nix {
+        inherit (config.packages) generated-docs;
       };
       devShells.docs = pkgs.callPackage ./nix/shell.nix {
-        inherit (config.packages) clan-site clan-site-cli;
+        inherit (config.packages) clan-site clan-site-cli docs-dev-manifest;
       };
     };
 }

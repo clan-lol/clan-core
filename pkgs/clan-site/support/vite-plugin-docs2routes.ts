@@ -3,6 +3,7 @@
 // import specifier like #lib, which won't work in an independent package
 import type { PluginOption } from "vite";
 import * as config from "#config";
+import { getManifestFile } from "#lib/util.server.ts";
 import pathutil from "node:path";
 import { ServerDocs } from "#lib/models/docs/docs.server.ts";
 import { spawn } from "node:child_process";
@@ -30,17 +31,26 @@ export default function vitePluginDocs2routes(): PluginOption {
       },
     },
     configureServer(server): void {
-      const [dir] = config.docsSrcDirs;
+      const manifestFile = getManifestFile();
       function isRenderable(filename: string): boolean {
         return (
           (filename.endsWith(".md") || filename.endsWith(".svelte")) &&
-          filename.startsWith(`${dir}/`)
+          config.docsSrcDirs.some((dir) => filename.startsWith(`${dir}/`))
         );
       }
 
-      server.watcher.add([siteConfigPath, config.docsNavFile, dir]);
+      server.watcher.add([
+        siteConfigPath,
+        manifestFile,
+        config.docsNavFile,
+        ...config.docsSrcDirs,
+      ]);
       server.watcher.on("change", (filename) => {
-        if (filename === siteConfigPath || filename === config.docsNavFile) {
+        if (
+          filename === siteConfigPath ||
+          filename === manifestFile ||
+          filename === config.docsNavFile
+        ) {
           (async (): Promise<void> => {
             docs = await ServerDocs.init();
           })();

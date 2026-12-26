@@ -1,7 +1,9 @@
 {
+  lib,
   mkShellNoCC,
   clan-site,
   clan-site-cli,
+  docs-dev-manifest,
 }:
 mkShellNoCC {
   inputsFrom = [
@@ -12,6 +14,8 @@ mkShellNoCC {
   ];
   env = clan-site.devShellEnv;
   shellHook = ''
+    CLAN_SITE_MANIFEST=$(${lib.getExe docs-dev-manifest})
+    export CLAN_SITE_MANIFEST
     cd ../pkgs/clan-site
     export CLAN_SITE_DIR="$PWD"
     ${clan-site.devShellHook}
