@@ -99,6 +99,7 @@
         "label": "Backups",
         "children": [
           "guides/backups/intro-to-backups",
+          "guides/backups/backup-intro",
           "guides/backups/backup-advanced"
         ]
       },
