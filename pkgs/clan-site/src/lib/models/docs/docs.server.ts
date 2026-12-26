@@ -1,10 +1,6 @@
 import type { ArticleInput, DocsPath } from "./docs.ts";
 import type { NavItemsConfig, NavItemsInput } from "./nav.ts";
-import {
-  asyncMapObjectKeyValues,
-  asyncMapObjectValues,
-  mapObjectValues,
-} from "#lib/util.ts";
+import { asyncMapObjectValues, mapObjectValues } from "#lib/util.ts";
 import { mkdir, opendir, readFile, rm, writeFile } from "node:fs/promises";
 import pathutil from "node:path";
 import { readNavConfig, ServerNav } from "./nav.server.ts";
@@ -20,10 +16,23 @@ const layoutDir = pathutil.resolve(
   "../../../routes/(docs)/",
 );
 
+// The path of a page that only exists in dev
+export const devPagePath = "test";
+
 type Config = typeof import("#config");
 
 export class ServerDocs {
   public static async init(): Promise<ServerDocs> {
+    const docs = await ServerDocs.load();
+    await docs.#renderAllFiles();
+    return docs;
+  }
+
+  /**
+   * Read the config and the nav file and find the pages, without compiling or
+   * writing anything
+   */
+  public static async load(): Promise<ServerDocs> {
     // Use async import so that calling this method again reloads the config
     // file, this reloading is done by by the docs2routes vite plugin. It's
     // import to specify an absolute path, otherwise vite will fail to resolve
@@ -36,12 +45,11 @@ export class ServerDocs {
       )
     )) as Config;
     const navConfig = await readNavConfig(config.docsNavFile);
-    const docs = new ServerDocs(config, navConfig);
-    await docs.#renderAllFiles();
-    return docs;
+    const filenamePathMap = await findPages(config.docsSrcDirs);
+    return new ServerDocs(config, navConfig, filenamePathMap);
   }
 
-  public filenamePathMap: Record<string, string | undefined> = {};
+  public filenamePathMap: Record<string, string | undefined>;
   public pathTitleMap: Record<string, string | undefined> = {};
   public nav!: ServerNav;
   public readonly config: Config;
@@ -50,9 +58,14 @@ export class ServerDocs {
     return `${this.config.docsBase}/${this.config.version}`;
   }
 
-  private constructor(config: Config, navConfig: NavItemsConfig) {
+  private constructor(
+    config: Config,
+    navConfig: NavItemsConfig,
+    filenamePathMap: Record<string, string>,
+  ) {
     this.config = config;
     this.navConfig = navConfig;
+    this.filenamePathMap = filenamePathMap;
   }
 
   public async renderFile(filename: string): Promise<void> {
@@ -90,40 +103,23 @@ export class ServerDocs {
     return `${this.versionedBase}/${path}`;
   }
 
-  async #renderAllFiles(): Promise<void> {
-    const filenamePathMap: Record<string, string> = {};
-    for (const dir of this.config.docsSrcDirs) {
-      // eslint-disable-next-line no-await-in-loop
-      for await (const dirent of await opendir(dir, { recursive: true })) {
-        if (!dirent.isFile()) {
-          continue;
-        }
-        let name: string;
-        if (dirent.name.endsWith(".md")) {
-          name = dirent.name.slice(0, -".md".length);
-        } else if (dirent.name.endsWith(".svelte")) {
-          name = dirent.name.slice(0, -".svelte".length);
-        } else {
-          continue;
-        }
-        if (name === "index") {
-          name = "";
-        }
-        const filename = pathutil.join(dirent.parentPath, dirent.name);
-        if (filename in this.filenamePathMap) {
-          continue;
-        }
-        const base = pathutil.relative(dir, dirent.parentPath);
-        const path = !base && !name ? "" : pathutil.join(base, name);
-        filenamePathMap[filename] = path;
-      }
-    }
-
-    const outputs = await asyncMapObjectKeyValues(
-      filenamePathMap,
-      async ([filename, path]) => [path, await this.#compileFile(filename)],
+  /**
+   * Analyze all pages without rendering them, and build the nav from their
+   * titles. Returns the analysis of each page by its path.
+   */
+  public async analyzeAllFiles(): Promise<Record<string, sveltemd.Analysis>> {
+    const analyses = await this.#mapFiles(
+      async (filename) => await this.#analyzeFile(filename),
     );
-    this.filenamePathMap = filenamePathMap;
+    this.pathTitleMap = mapObjectValues(analyses, ([, { title }]) => title);
+    this.nav = await ServerNav.init(this);
+    return analyses;
+  }
+
+  async #renderAllFiles(): Promise<void> {
+    const outputs = await this.#mapFiles(
+      async (filename) => await this.#compileFile(filename),
+    );
     this.pathTitleMap = mapObjectValues(outputs, ([, output]) => output.title);
     this.nav = await ServerNav.init(this);
 
@@ -135,6 +131,20 @@ export class ServerDocs {
     ]);
   }
 
+  async #mapFiles<T>(
+    fn: (filename: string) => Promise<T>,
+  ): Promise<Record<string, T>> {
+    const results: Record<string, T> = {};
+    await Promise.all(
+      Object.entries(this.filenamePathMap).map(async ([filename, path]) => {
+        if (path !== undefined) {
+          results[path] = await fn(filename);
+        }
+      }),
+    );
+    return results;
+  }
+
   async #writeLayoutFile(): Promise<void> {
     await writeFile(
       pathutil.join(layoutDir, "+layout.ts"),
@@ -144,7 +154,7 @@ export class ServerDocs {
 
   async #writeFile(path: string, output: sveltemd.Output): Promise<void> {
     const dir =
-      path === "test"
+      path === devPagePath
         ? pathutil.join(articlesDir, "[test=test]")
         : pathutil.join(articlesDir, path);
 
@@ -177,35 +187,89 @@ export const load: PageLoad = (): ArticleInput => (${JSON.stringify(article)});
   }
 
   async #compileFile(filename: string): Promise<sveltemd.Output> {
-    return filename.endsWith(".md")
-      ? await this.#compileMarkdownFile(filename)
-      : await compileSvelteFile(filename);
-  }
-
-  async #compileMarkdownFile(filename: string): Promise<sveltemd.Output> {
-    let source = await readFile(filename, { encoding: "utf8" });
-    source = source.replaceAll("```shellSession", "```console");
-    source = source.replaceAll("'/dev/sd<X>'", "`/dev/sd<X>`");
-    source = source.replaceAll(
-      /<div\sclass="grid cards"\smarkdown>(?<md>.+?)<\/div>/gs,
-      "$1",
-    );
-    source = replaceCodeLang(source, filename);
-    source = replaceButtonSyntax(source);
-    const output = await sveltemd.compile(source, {
-      root: pathutil.dirname(import.meta.dirname),
-      filename,
+    if (!filename.endsWith(".md")) {
+      return await compileSvelteFile(filename);
+    }
+    return await sveltemd.compile(await readMarkdownFile(filename), {
+      ...this.#analyzeOptions(filename),
       codeLightTheme: this.config.codeLightTheme,
       codeDarkTheme: this.config.codeDarkTheme,
       minLineNumberLines: this.config.codeMinLineNumberLines,
+    });
+  }
+
+  async #analyzeFile(filename: string): Promise<sveltemd.Analysis> {
+    if (!filename.endsWith(".md")) {
+      const content = await readFile(filename, { encoding: "utf8" });
+      return {
+        title: svelteTitle(content, filename),
+        links: [],
+        ids: new Set(),
+      };
+    }
+    return await sveltemd.analyze(
+      await readMarkdownFile(filename),
+      this.#analyzeOptions(filename),
+    );
+  }
+
+  #analyzeOptions(filename: string): sveltemd.AnalyzeOptions {
+    return {
+      root: pathutil.dirname(import.meta.dirname),
+      filename,
       maxTocDepth: this.config.maxTocDepth,
       codeEmbedDir: this.config.docsCodeEmbedsDir,
       variables: {
         version: this.config.version,
       },
-    });
-    return output;
+    };
   }
+}
+
+/**
+ * Find the page files in the dirs. Returns the path of each page by its
+ * filename.
+ */
+async function findPages(
+  dirs: readonly string[],
+): Promise<Record<string, string>> {
+  const filenamePathMap: Record<string, string> = {};
+  for (const dir of dirs) {
+    // eslint-disable-next-line no-await-in-loop
+    for await (const dirent of await opendir(dir, { recursive: true })) {
+      if (!dirent.isFile()) {
+        continue;
+      }
+      let name: string;
+      if (dirent.name.endsWith(".md")) {
+        name = dirent.name.slice(0, -".md".length);
+      } else if (dirent.name.endsWith(".svelte")) {
+        name = dirent.name.slice(0, -".svelte".length);
+      } else {
+        continue;
+      }
+      if (name === "index") {
+        name = "";
+      }
+      const filename = pathutil.join(dirent.parentPath, dirent.name);
+      const base = pathutil.relative(dir, dirent.parentPath);
+      const path = !base && !name ? "" : pathutil.join(base, name);
+      filenamePathMap[filename] = path;
+    }
+  }
+  return filenamePathMap;
+}
+
+async function readMarkdownFile(filename: string): Promise<string> {
+  let source = await readFile(filename, { encoding: "utf8" });
+  source = source.replaceAll("```shellSession", "```console");
+  source = source.replaceAll("'/dev/sd<X>'", "`/dev/sd<X>`");
+  source = source.replaceAll(
+    /<div\sclass="grid cards"\smarkdown>(?<md>.+?)<\/div>/gs,
+    "$1",
+  );
+  source = replaceCodeLang(source, filename);
+  return replaceButtonSyntax(source);
 }
 
 function pageSvelteContent(output: sveltemd.Output): string {
@@ -239,19 +303,22 @@ export const load: LayoutLoad = (): { navItems: NavItemsInput } => (${JSON.strin
 
 async function compileSvelteFile(filename: string): Promise<sveltemd.Output> {
   const content = await readFile(filename, { encoding: "utf8" });
-  const result = /<h1[^>]*>(?<title>.+?)<\/h1>/s.exec(content);
-  const title = result?.groups?.["title"];
-  if (!title) {
-    throw new Error(`Missing <h1>: ${filename}`);
-  }
-
   return {
-    title,
+    title: svelteTitle(content, filename),
     frontmatter: {},
     svelteComponents: new Set(),
     markup: content,
     toc: [],
   };
+}
+
+function svelteTitle(content: string, filename: string): string {
+  const result = /<h1[^>]*>(?<title>.+?)<\/h1>/s.exec(content);
+  const title = result?.groups?.["title"];
+  if (!title) {
+    throw new Error(`Missing <h1>: ${filename}`);
+  }
+  return title;
 }
 
 function replaceCodeLang(source: string, filename: string): string {

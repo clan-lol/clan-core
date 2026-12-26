@@ -124,7 +124,19 @@ nix run https://clan.lol/install/{{! version }} --refresh -- init
 
 ## 5. Check your work
 
-Before you open a PR, run the linter from the same shell:
+Before you open a PR, check the docs sources from the same shell:
+
+```bash
+clan-site check
+```
+
+This takes a few seconds and does not build the site. It fails if `docs/nav.json` has a wrong shape, if a menu entry has no page, if a page has no menu entry, or if a link to a `/docs/` page or heading goes nowhere. Each error names the file. CI runs the same check, and you can run it with Nix too:
+
+```bash
+nix build .#legacyPackages.x86_64-linux.docs-check
+```
+
+Then run the linter:
 
 ```bash
 clan-site lint

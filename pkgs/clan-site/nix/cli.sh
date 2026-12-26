@@ -48,6 +48,14 @@ build)
 	fi
 	pnpm run build
 	;;
+check)
+	shift
+
+	if [[ ! -e node_modules ]]; then
+		pnpm install
+	fi
+	pnpm --silent run check
+	;;
 lint)
 	shift
 	arg=$(getopt -n clan-site -o '' -l 'fix' -- "$@")

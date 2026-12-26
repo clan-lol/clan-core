@@ -1,3 +1,4 @@
+import type { Root } from "hast";
 import type { TocItems } from "./rehype-toc.ts";
 import { matter } from "vfile-matter";
 import rehypeAutolinkHeadings from "rehype-autolink-headings";
@@ -26,16 +27,20 @@ import {
 } from "@shikijs/transformers";
 import { unified } from "unified";
 import { VFile } from "vfile";
+import { visit } from "unist-util-visit";
 
-export interface Options {
+export interface AnalyzeOptions {
   readonly root: string;
   readonly filename: string;
-  readonly codeLightTheme: string;
-  readonly codeDarkTheme: string;
-  readonly minLineNumberLines: number;
   readonly maxTocDepth: number;
   readonly codeEmbedDir: string;
   readonly variables: Readonly<Record<string, string>>;
+}
+
+export interface Options extends AnalyzeOptions {
+  readonly codeLightTheme: string;
+  readonly codeDarkTheme: string;
+  readonly minLineNumberLines: number;
 }
 
 export type { AdmonitionType } from "./remark-admonition.ts";
@@ -52,41 +57,52 @@ export interface Output {
   readonly toc: TocItems;
 }
 
-export async function compile(source: string, opts: Options): Promise<Output> {
-  const data = {
-    svelteComponents: new Set<string>(),
-    title: "",
-    toc: [],
-    frontmatter: {},
-  };
-  const file = new VFile({
-    cwd: opts.root,
-    path: opts.filename,
-    value: source,
-    data,
+export interface Link {
+  readonly url: string;
+  readonly line?: number;
+}
+
+export interface Analysis {
+  readonly title: string;
+  readonly links: readonly Link[];
+  // The ids of all elements, which links can target with a URL fragment
+  readonly ids: ReadonlySet<string>;
+}
+
+interface Data extends Record<string, unknown> {
+  svelteComponents: Set<string>;
+  title: string;
+  toc: TocItems;
+  frontmatter: Frontmatter;
+}
+
+/**
+ * Run only the part of compile() that decides the title, the heading ids and
+ * the link URLs. It renders no code and no diagrams.
+ */
+export async function analyze(
+  source: string,
+  opts: AnalyzeOptions,
+): Promise<Analysis> {
+  const { tree, data } = await parse(source, opts);
+  const links: Link[] = [];
+  const ids = new Set<string>();
+  visit(tree, "element", (node) => {
+    const { id, href } = node.properties;
+    if (typeof id === "string") {
+      ids.add(id);
+    }
+    if (node.tagName === "a" && typeof href === "string") {
+      const line = node.position?.start.line;
+      links.push(line === undefined ? { url: href } : { url: href, line });
+    }
   });
-  matter(file, { strip: true });
-  await unified()
-    .use(remarkParse)
-    .use(remarkGfm)
-    .use(remarkDirective)
-    .use(remarkDisableTextDirective)
-    .use(remarkAdmonition)
-    .use(remarkTabs)
-    .use(remarkCodeEmbed, {
-      dir: opts.codeEmbedDir,
-    })
-    .use(remarkTemplateVariables, {
-      variables: opts.variables,
-    })
-    .use(remarkDocsLinks)
-    .use(remarkRehype, {
-      allowDangerousHtml: true,
-    })
-    .use(rehypeSlug)
-    .use(rehypeToc, {
-      maxTocDepth: opts.maxTocDepth,
-    })
+  return { title: data.title, links, ids };
+}
+
+export async function compile(source: string, opts: Options): Promise<Output> {
+  const { tree, file, data } = await parse(source, opts);
+  const processor = unified()
     .use(rehypeAutolinkHeadings, {
       behavior: "append",
       properties: {
@@ -128,13 +144,55 @@ export async function compile(source: string, opts: Options): Promise<Output> {
     .use(rehypeEscape)
     .use(rehypeStringify, {
       allowDangerousHtml: true,
-    })
-    .process(file);
+    });
+  const markup = processor.stringify(await processor.run(tree, file), file);
   return {
     svelteComponents: data.svelteComponents,
     title: data.title,
-    markup: String(file),
+    markup,
     frontmatter: data.frontmatter,
     toc: data.toc,
   };
+}
+
+async function parse(
+  source: string,
+  opts: AnalyzeOptions,
+): Promise<{ tree: Root; file: VFile; data: Data }> {
+  const data: Data = {
+    svelteComponents: new Set<string>(),
+    title: "",
+    toc: [],
+    frontmatter: {},
+  };
+  const file = new VFile({
+    cwd: opts.root,
+    path: opts.filename,
+    value: source,
+    data,
+  });
+  matter(file, { strip: true });
+  const processor = unified()
+    .use(remarkParse)
+    .use(remarkGfm)
+    .use(remarkDirective)
+    .use(remarkDisableTextDirective)
+    .use(remarkAdmonition)
+    .use(remarkTabs)
+    .use(remarkCodeEmbed, {
+      dir: opts.codeEmbedDir,
+    })
+    .use(remarkTemplateVariables, {
+      variables: opts.variables,
+    })
+    .use(remarkDocsLinks)
+    .use(remarkRehype, {
+      allowDangerousHtml: true,
+    })
+    .use(rehypeSlug)
+    .use(rehypeToc, {
+      maxTocDepth: opts.maxTocDepth,
+    });
+  const tree = await processor.run(processor.parse(file), file);
+  return { tree, file, data };
 }
