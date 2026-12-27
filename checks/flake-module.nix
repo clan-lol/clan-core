@@ -104,10 +104,6 @@ in
             ]
             ++ lib.optionals (pkgs.stdenv.hostPlatform.isDarwin) [
               "docs"
-              "deploy-docs-v2"
-              # Our darwin CI is unable to run a headless browser, which is
-              # needed for rendering clan site's mermaid
-              "clan-site"
             ]
           );
 

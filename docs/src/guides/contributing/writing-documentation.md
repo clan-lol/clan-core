@@ -1,6 +1,6 @@
 # Writing Documentation
 
-This guide shows you how to preview, write, and ship documentation changes for Clan. The source for every docs page lives in `docs/src/`. The site itself is a SvelteKit app in `pkgs/clan-site` that reads those markdown files and renders them.
+This guide shows you how to preview, write, and ship documentation changes for Clan. The source for every docs page lives in `docs/src/`. The site itself is a SvelteKit app in the [clan-site](https://git.clan.lol/clan/clan-site) repo that reads those markdown files and renders them.
 
 If you are about to write prose, read the [style guide](/docs/guides/contributing/styleguide) first. It is the source of truth for headings, admonitions, code blocks, capitalisation, and how Clan's docs handle tone.
 
@@ -17,11 +17,7 @@ cd clan-core/docs
 direnv allow
 ```
 
-The `docs/.envrc` loads the `.#docs` devshell, which in turn runs a shell hook that `cd`s into `pkgs/clan-site`, sets `CLAN_SITE_DIR` to that path, and copies the site's generated assets into place. The result is that your shell is now sitting in `pkgs/clan-site` with every tool you need on `PATH`, even though you started from `docs/`.
-
-:::admonition[Where is my shell?]{type=tip}
-After `direnv allow`, your working directory changes to `pkgs/clan-site`. That is intentional. Documentation markdown still lives in `docs/src/`, and the dev server reads it from there.
-:::
+The `docs/.envrc` loads the `.#docs` devshell. Its shell hook copies the site program into `~/.cache/clan-site/` and sets `CLAN_SITE_DIR` to that copy. Your shell stays in `docs/`, with every tool you need on `PATH`.
 
 Start the dev server:
 
@@ -135,14 +131,6 @@ This takes a few seconds and does not build the site. It fails if `docs/nav.json
 ```bash
 nix build .#legacyPackages.x86_64-linux.docs-check
 ```
-
-Then run the linter:
-
-```bash
-clan-site lint
-```
-
-This runs ESLint, Stylelint, and Svelte's own type checks against `pkgs/clan-site`. It does not validate your prose, but it will catch broken markdown syntax that leaks into the rendered HTML.
 
 To see what the production site will look like, build it and preview:
 

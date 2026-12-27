@@ -16,7 +16,6 @@ exclude = [
     ".git",
     "node_modules",
     "pkgs/clan-cli/clan_lib/runtime-deps/nixpkgs",
-    "pkgs/clan-site",
     "CHANGELOG.md",
     "LICENSE.md",
 ]

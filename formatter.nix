@@ -9,9 +9,7 @@
       ...
     }:
     let
-      sizelintExcludes = [
-        "pkgs/clan-site/pnpm-lock.yaml"
-      ];
+      sizelintExcludes = [ ];
     in
     {
       treefmt.projectRootFile = "LICENSE.md";
@@ -114,9 +112,6 @@
         "clanServices/hello-world/default.nix"
         "sops/secrets/test-backup-age.key/secret"
         "pkgs/clan-cli/clan_lib/nix_models/typing.py"
-        # Clan site does its own fmt checking while linting
-        # because of the difficult of supporting prettier plugins
-        "pkgs/clan-site/*"
       ];
       treefmt.settings.formatter.ruff-format.includes = [
         "*/bin/clan"
