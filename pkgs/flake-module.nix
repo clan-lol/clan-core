@@ -2,7 +2,6 @@
 
 {
   imports = [
-    ./clan-site/flake-module.nix
     ./network-status/flake-module.nix
     ./clan-cli/flake-module.nix
     ./clan-core-flake/flake-module.nix

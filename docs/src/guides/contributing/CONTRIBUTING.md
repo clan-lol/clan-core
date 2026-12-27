@@ -53,7 +53,7 @@ nix fmt
 
 ## Working on documentation
 
-Documentation changes have their own workflow. The source lives in `docs/src/` and the dev server lives in `pkgs/clan-site`. See [Writing Documentation](/docs/guides/contributing/writing-documentation) for how to preview your changes with hot reload, register new pages in the navigation, and follow the [style guide](/docs/guides/contributing/styleguide).
+Documentation changes have their own workflow. The source lives in `docs/src/` and the site program lives in the [clan-site](https://git.clan.lol/clan/clan-site) repo. See [Writing Documentation](/docs/guides/contributing/writing-documentation) for how to preview your changes with hot reload, register new pages in the navigation, and follow the [style guide](/docs/guides/contributing/styleguide).
 
 ## Overriding related projects for local development
 

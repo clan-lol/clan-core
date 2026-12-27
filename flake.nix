@@ -32,6 +32,9 @@
       };
     };
 
+    clan-site-framework.url = "git+https://git.clan.lol/clan/clan-site?dir=framework";
+    clan-site-framework.inputs.nixpkgs.follows = "nixpkgs";
+
   };
 
   outputs =
