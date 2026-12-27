@@ -34,8 +34,13 @@
                   lastModified =
                     # lol, nixpkgs has a different timestamp on the fs???
                     if name == "nixpkgs" then 0 else 1;
-                  path = "${flake.inputs.${name}}";
+                  # The narHash covers the whole source tree, also for an
+                  # input in a subdirectory
+                  path = "${flake.inputs.${name}.sourceInfo or flake.inputs.${name}}";
                   type = "path";
+                }
+                // lib.optionalAttrs (flakeLock.nodes.${name}.locked ? dir) {
+                  inherit (flakeLock.nodes.${name}.locked) dir;
                 };
               }
             ) flakeInputs);
