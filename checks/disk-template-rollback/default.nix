@@ -73,6 +73,14 @@
         rollback()
         machine.succeed("test -e /mnt/root.old.d/plain")
 
+    with subtest("nothing else is deleted when root.old.d contains a symlink to a subvolume"):
+        prepare(
+            "ln -s ../@home /mnt/root.old.d/link",
+            "touch --no-dereference --date '40 days ago' /mnt/root.old.d/link",
+        )
+        rollback()
+        machine.succeed("test -L /mnt/root.old.d/link")
+
     with subtest("the previous root is kept after an uptime of more than 30 days"):
         prepare("touch --date '40 days ago' /mnt/@root")
         rollback()

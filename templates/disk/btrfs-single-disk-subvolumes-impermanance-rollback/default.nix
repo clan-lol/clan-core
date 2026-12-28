@@ -117,7 +117,7 @@ in
             btrfs subvolume delete "$1"
         }
         echo "Deleting very old subvolumes..."
-        for subvolume in $(find /mnt/root.old.d -mindepth 1 -maxdepth 1 -mtime +30); do
+        for subvolume in $(find /mnt/root.old.d -mindepth 1 -maxdepth 1 -type d -mtime +30); do
             delete_subvolume_recursively "$subvolume"
         done
 
