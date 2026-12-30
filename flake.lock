@@ -35,11 +35,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798552028,
-        "narHash": "sha256-yNBFWSqc7o8zJV1hadsvkbdBFoWY1jsEw5uHH4bai3A=",
-        "rev": "6f132754d4d8c57cd752753e6d730f9f66a84e77",
+        "lastModified": 1798590431,
+        "narHash": "sha256-Dmaib8HbO3MTB9XPJbEfyZseM6Avgv0YlpGSeEixNlY=",
+        "rev": "af1084db03ba04ead241239efd4dcaa280431b07",
         "type": "tarball",
-        "url": "https://git.clan.lol/api/v1/repos/clan/data-mesher/archive/6f132754d4d8c57cd752753e6d730f9f66a84e77.tar.gz"
+        "url": "https://git.clan.lol/api/v1/repos/clan/data-mesher/archive/af1084db03ba04ead241239efd4dcaa280431b07.tar.gz"
       },
       "original": {
         "type": "tarball",
